@@ -1,0 +1,1099 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f5c4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Expenses">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Expenses</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg:#f6f5f1; --panel:#ffffff; --panel2:#f0efe9; --fg:#1c1b19; --muted:#6c6961; --line:#e3e0d8; --accent:#1f6b52; --accent-fg:#fff;
+    --ok:#1d7f55; --bad:#b8382b; --warn:#a86a12; --c-me:#3f63e0; --c-joint:#18936a; --c-other:#c4702a; --c-income:#18936a; --c-spend:#3f63e0; --c-3:#c4702a;
+    --grid:#ebe9e3; --radius:12px; --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --serif: ui-serif, Georgia, "Times New Roman", serif; }
+  @media (prefers-color-scheme: dark) { :root {
+    --bg:#191816; --panel:#23221f; --panel2:#2c2b27; --fg:#ecebe6; --muted:#a3a098; --line:#3a3833; --accent:#3fb88c; --accent-fg:#0d1f18;
+    --ok:#4cc38a; --bad:#f07a6a; --warn:#e3a33c; --c-me:#8095ff; --c-joint:#3ccf96; --c-other:#e8a05a; --c-income:#3ccf96; --c-spend:#8095ff; --c-3:#e8a05a; --grid:#33312c; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; -webkit-text-size-adjust: 100%; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 16px calc(84px + env(safe-area-inset-bottom)); }
+  header.top { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
+  header.top .bar { max-width: 1100px; margin: 0 auto; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; display: flex; align-items: center; gap: 12px; }
+  header.top h1 { font-family: var(--serif); font-weight: 400; font-size: 22px; margin: 0; flex: 1; }
+  .syncpill { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 5px 12px; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .syncpill.warn { color: var(--warn); border-color: var(--warn); }
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: var(--panel); border-top: 1px solid var(--line); display: flex; padding-bottom: env(safe-area-inset-bottom); }
+  nav.tabs button { flex: 1; background: none; border: 0; padding: 9px 4px 8px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
+  nav.tabs button svg { width: 22px; height: 22px; }
+  nav.tabs button.on { color: var(--accent); font-weight: 600; }
+  nav.tabs .dot { position: absolute; margin-left: 18px; margin-top: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  @media (min-width: 800px) {
+    nav.tabs { position: static; border: 0; background: none; padding: 0; max-width: 1100px; margin: 0 auto; gap: 4px; padding: 0 12px 8px; }
+    nav.tabs button { flex: 0 0 auto; flex-direction: row; gap: 6px; font-size: 14px; padding: 7px 12px; border-radius: 8px; }
+    nav.tabs button svg { width: 18px; height: 18px; }
+    nav.tabs button.on { background: var(--panel2); }
+    .wrap { padding-bottom: 40px; }
+  }
+  section.view { display: none; padding-top: 16px; }
+  section.view.on { display: block; }
+  h2 { font-size: 18px; font-weight: 600; margin: 0 0 10px; }
+  h3 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; min-width: 0; }
+  .muted { color: var(--muted); } .small { font-size: 13px; } .tiny { font-size: 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 0; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .kpi .lab { font-size: 12.5px; color: var(--muted); }
+  .kpi .val { font-family: var(--serif); font-size: 26px; margin: 4px 0 2px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .good { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
+  label.f { display: block; margin-bottom: 12px; }
+  label.f > span { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  input[type=text], input[type=number], input[type=date], input[type=search], select, textarea { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 10px 11px; min-height: 42px; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input.amount { font-size: 30px; font-family: var(--serif); padding: 8px 12px; font-variant-numeric: tabular-nums; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; padding: 9px 14px; min-height: 40px; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  .btn.danger { color: var(--bad); }
+  .btn.small { min-height: 32px; padding: 5px 10px; font-size: 13px; }
+  .btn.block { width: 100%; }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
+  .seg button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 7px 13px; cursor: pointer; font-size: 14px; }
+  .seg button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .list { display: flex; flex-direction: column; }
+  .item { display: flex; gap: 10px; align-items: center; padding: 10px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .item:last-child { border-bottom: 0; }
+  .item .d { flex: 1; min-width: 0; }
+  .item .d .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .d .s { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item .a { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .item .a .s { font-size: 12px; color: var(--muted); }
+  .daylab { font-size: 12.5px; color: var(--muted); padding: 12px 2px 2px; font-weight: 600; }
+  .chip { display: inline-block; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); margin-left: 4px; vertical-align: 1px; }
+  .chip.me { color: var(--c-me); border-color: var(--c-me); } .chip.joint { color: var(--c-joint); border-color: var(--c-joint); } .chip.other { color: var(--c-other); border-color: var(--c-other); }
+  .chip.check { color: var(--warn); border-color: var(--warn); }
+  table.t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.t th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 12.5px; }
+  table.t td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.t tr.click { cursor: pointer; }
+  .scroll { overflow-x: auto; }
+  .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom)); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; z-index: 60; display: flex; gap: 14px; align-items: center; max-width: calc(100% - 32px); font-size: 14px; }
+  .toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { background: var(--bg); width: 100%; max-width: 760px; max-height: 92vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
+  @media (min-width: 800px) { .sheet-bg { align-items: center; } .sheet { border-radius: 16px; max-height: 88vh; } .sheet.wide { max-width: 1060px; } }
+  .sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .sheet-head h2 { flex: 1; margin: 0; }
+  .banner { border: 1px solid var(--warn); background: var(--panel); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .chart { position: relative; min-height: 240px; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .chart text { fill: var(--muted); font-size: 11.5px; font-family: var(--font); }
+  .chart .domain { stroke: var(--line); } .chart .tick line { stroke: var(--grid); }
+  .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.15); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; white-space: nowrap; z-index: 5; font-variant-numeric: tabular-nums; }
+  .tip span { color: var(--muted); }
+  .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .bars { display: flex; flex-direction: column; gap: 6px; }
+  .barrow { display: grid; grid-template-columns: minmax(80px, 36%) 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+  .barrow .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .barrow .tr { height: 13px; background: var(--grid); border-radius: 3px; overflow: hidden; }
+  .barrow .fl { height: 100%; border-radius: 3px; }
+  .barrow .v { font-variant-numeric: tabular-nums; text-align: right; min-width: 7em; }
+  .barrow .v span { color: var(--muted); margin-left: 4px; }
+  .stmtnav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .stmtnav select { flex: 1; }
+  .check-ok { color: var(--ok); font-weight: 600; } .check-bad { color: var(--bad); font-weight: 600; }
+  .owes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .owes .who { font-size: 13px; color: var(--muted); }
+  .owes .amt { font-family: var(--serif); font-size: 28px; font-variant-numeric: tabular-nums; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
+  .welcome { max-width: 560px; margin: 30px auto; }
+  .welcome h2 { font-family: var(--serif); font-weight: 400; font-size: 28px; }
+  .rv-row td { vertical-align: top; }
+  .rv-row select { min-height: 34px; padding: 5px 7px; font-size: 13px; }
+  .rv-row.skip td { opacity: .55; }
+  .status { font-size: 11.5px; white-space: nowrap; }
+  .status.matched { color: var(--ok); } .status.rule { color: var(--c-me); } .status.new { color: var(--warn); } .status.dup, .status.payment { color: var(--muted); }
+  details.box summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  .hidden { display: none !important; }
+  @media (max-width: 640px) { .wideonly { display: none; } }
+  .setrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: center; }
+  .setrow:last-child { border-bottom: 0; }
+  .setrow .full { grid-column: 1 / -1; }
+  .setrow select, .setrow input[type=text] { min-height: 36px; padding: 5px 8px; }
+  @media (min-width: 800px) { .setrow.rule { grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; } .setrow.rule .full { grid-column: auto; } .setrow.acc { grid-template-columns: 2fr 1.2fr 1fr auto; } .setrow.acc .full { grid-column: auto; } }
+  @media print { nav.tabs, header.top .syncpill, .btn, .stmtnav select { display: none !important; } }
+</style>
+</head>
+<body>
+<header class="top"><div class="bar"><h1>Expenses</h1><button class="syncpill" id="syncpill" type="button">…</button></div>
+  <nav class="tabs" id="tabs">
+    <button data-view="add" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Add</button>
+    <button data-view="activity" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Activity</button>
+    <button data-view="amex" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>Amex</button>
+    <button data-view="insights" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Insights</button>
+    <button data-view="more" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More<span class="dot hidden" id="moredot"></span></button>
+  </nav>
+</header>
+
+<div class="wrap">
+  <section class="view" id="view-welcome">
+    <div class="welcome card">
+      <h2>Welcome</h2>
+      <p>Everything you enter stays on this device. To move your data between your phone and computer, you keep one <b>data file</b> (for example in OneDrive or iCloud Drive) and open or save it from here.</p>
+      <p class="small muted">If you have a data file already, open it now. Your history, Amex statements and merchant rules are all in it.</p>
+      <div class="row" style="margin-top:14px">
+        <button class="btn primary" id="w-open" type="button">Open my data file</button>
+        <button class="btn" id="w-link" type="button">Open and keep it linked (computer)</button>
+        <button class="btn" id="w-fresh" type="button">Start empty</button>
+      </div>
+      <p class="tiny muted" id="w-msg" style="margin-top:12px"></p>
+    </div>
+  </section>
+
+  <section class="view" id="view-add">
+    <div class="grid2">
+      <div class="card" id="add-card">
+        <h2 id="add-title">Add</h2>
+        <div id="add-form"></div>
+      </div>
+      <div class="card">
+        <div class="row" style="margin-bottom:6px"><h3 class="grow" style="margin:0">Recent</h3><button class="btn small" type="button" data-go="activity">See all</button></div>
+        <div class="list" id="recent"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="view" id="view-activity">
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <input type="search" id="q" class="grow" placeholder="Search descriptions, categories, notes" aria-label="Search">
+      </div>
+      <div class="row small" style="margin-bottom:6px">
+        <select id="f-month" aria-label="Month" style="width:auto"></select>
+        <select id="f-account" aria-label="Account" style="width:auto"></select>
+        <select id="f-cat" aria-label="Category" style="width:auto"></select>
+        <select id="f-who" aria-label="Who" style="width:auto"></select>
+        <label class="small"><input type="checkbox" id="f-check"> To check only</label>
+      </div>
+      <div class="row small muted" id="act-sum" style="margin:8px 0 4px"></div>
+      <div class="row" style="margin-bottom:4px">
+        <button class="btn small" id="act-import" type="button">Import a CSV</button>
+        <button class="btn small" id="act-export" type="button">Download these as CSV</button>
+      </div>
+      <div class="list" id="act-list"></div>
+      <div class="row" style="justify-content:center;margin-top:10px"><button class="btn small hidden" id="act-more" type="button">Show more</button></div>
+    </div>
+  </section>
+
+  <section class="view" id="view-amex">
+    <div id="amex-body"></div>
+  </section>
+
+  <section class="view" id="view-insights">
+    <div class="card">
+      <div class="row">
+        <label class="small">Year <select id="i-year" style="width:auto;min-height:34px;padding:4px 8px"></select></label>
+        <label class="small"><input type="checkbox" id="i-oneoffs"> Include one-offs of $5,000+</label>
+      </div>
+      <p class="small muted" id="i-lede" style="margin:10px 0 0"></p>
+    </div>
+    <div class="kpis" id="i-kpis"></div>
+    <div class="card"><h3>Income and spending by year</h3><p class="tiny muted" style="margin:0 0 8px">Tap a year to focus on it. Amounts are your share.</p>
+      <div class="legend"><span><i style="background:var(--c-income)"></i>Income</span><span><i style="background:var(--c-spend)"></i>Spending</span></div>
+      <div class="chart" id="ch-year"></div></div>
+    <div class="card"><h3>Month by month</h3>
+      <div class="legend"><span><i style="background:var(--c-income)"></i>Income</span><span><i style="background:var(--c-spend)"></i>Spending</span></div>
+      <div class="chart" id="ch-month"></div></div>
+    <div class="grid2">
+      <div class="card"><h3>Where the money went</h3><div class="bars" id="ch-cat"></div></div>
+      <div class="card"><h3>Top places and payees</h3><div class="bars" id="ch-payee"></div></div>
+    </div>
+    <div class="card"><h3>Largest expenses</h3><div class="scroll"><table class="t" id="t-largest"></table></div></div>
+    <div class="card"><h3>By account</h3><div class="scroll"><table class="t" id="t-accounts"></table></div></div>
+  </section>
+
+  <section class="view" id="view-more">
+    <div id="more-body"></div>
+  </section>
+</div>
+
+<input type="file" id="file-json" accept=".json,application/json" class="hidden">
+<input type="file" id="file-csv" accept=".csv,text/csv,text/plain" class="hidden">
+<input type="file" id="file-mobills" accept=".csv,text/csv" multiple class="hidden">
+
+<script src="d3.min.js"></script>
+<script>
+'use strict';
+/* ============================================================
+   Expenses — a private, offline expense tracker.
+   All data lives in this browser (IndexedDB). A data file moves it between devices.
+   ============================================================ */
+const APP_VERSION = '1.0.0';
+const FILE_FORMAT = 'expenses-app-data';
+
+// ---------- small helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'html') throw new Error('no html');
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (k === 'checked' || k === 'selected' || k === 'disabled') e[k] = !!v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) { if (kid == null || kid === false) continue; e.append(kid instanceof Node ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+const AUD = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
+const AUD0 = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
+const money = (v) => AUD.format(Math.abs(v) < 0.005 ? 0 : v || 0);
+const money0 = (v) => AUD0.format(v || 0);
+const r2 = (v) => Math.round((Number(v) + Number.EPSILON) * 100) / 100;
+const pad = (n) => String(n).padStart(2, '0');
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const fmtDate = (s) => { if (!s) return ''; const [y, m, d] = s.split('-'); return `${+d} ${MON[+m - 1]} ${y}`; };
+const fmtDay = (s) => { const [y, m, d] = s.split('-').map(Number); const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(y, m - 1, d).getDay()]; return `${wd} ${d} ${MON[m - 1]} ${y}`; };
+const dnum = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
+const uid = () => 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const ago = (ms) => { if (!ms) return 'never'; const s = (Date.now() - ms) / 1000; if (s < 60) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago'; return Math.round(s / 86400) + ' d ago'; };
+function toast(msg, action, fn) {
+  $$('.toast').forEach((t) => t.remove());
+  const t = h('div', { class: 'toast', role: 'status' }, h('span', { text: msg }), action ? h('button', { type: 'button', text: action, onclick: () => { t.remove(); fn(); } }) : null);
+  document.body.append(t); setTimeout(() => t.remove(), action ? 6000 : 3000);
+}
+
+// ---------- storage (IndexedDB) ----------
+const DB = {
+  db: null,
+  open() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('expenses-app', 1);
+      r.onupgradeneeded = () => { const db = r.result; for (const s of ['txns', 'rules', 'stmts', 'legacy', 'meta']) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv'); };
+      r.onsuccess = () => { this.db = r.result; res(); };
+      r.onerror = () => rej(r.error);
+    });
+  },
+  all(store) { return new Promise((res, rej) => { const q = this.db.transaction(store).objectStore(store).getAll(); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  putMany(store, recs) { return new Promise((res, rej) => { if (!recs.length) return res(); const t = this.db.transaction(store, 'readwrite'); const os = t.objectStore(store); for (const r of recs) os.put(r); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+  clear(store) { return new Promise((res, rej) => { const t = this.db.transaction(store, 'readwrite'); t.objectStore(store).clear(); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+  get(k) { return new Promise((res) => { const q = this.db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); },
+  set(k, v) { return new Promise((res, rej) => { const t = this.db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+};
+
+// ---------- state ----------
+const DEFAULT_CATEGORIES = ['Food and Drink', 'Coffee', 'Home', 'Bills', 'Internet', 'Phone', 'Transportation', 'Car', 'Travel', 'Healthcare', 'Beauty', 'Clothing', 'Shopping', 'Technology', 'Entertainment', 'Gifts', 'Pet', 'Education', 'Cash', 'Other', 'Salary', 'Paybacks', 'Refund', 'Transfer'];
+const defaultSettings = () => ({ id: 'settings', me: 'Me', other: 'Partner', amexAccount: '', stmtDay: 2, matchDays: 3, oneoff: 5000,
+  accounts: [{ name: 'Cash', kind: 'cash', active: true }], categories: DEFAULT_CATEGORIES.slice(), csvMaps: {}, updated: 0 });
+const S = { txns: new Map(), rules: new Map(), stmts: new Map(), legacy: new Map(), settings: defaultSettings(), dirty: 0, lastSaved: 0, handle: null, handleOk: false };
+const COLLS = ['txns', 'rules', 'stmts', 'legacy'];
+
+async function loadState() {
+  for (const c of COLLS) { S[c] = new Map((await DB.all(c)).map((r) => [r.id, r])); }
+  const meta = await DB.all('meta');
+  const st = meta.find((m) => m.id === 'settings');
+  S.settings = Object.assign(defaultSettings(), st || {});
+  S.dirty = (await DB.get('dirty')) || 0;
+  S.lastSaved = (await DB.get('lastSaved')) || 0;
+  S.handle = (await DB.get('handle')) || null;
+}
+let autosaveTimer = null;
+async function persist(coll, recs, opts = {}) {
+  recs = [].concat(recs);
+  const now = Date.now();
+  recs.forEach((r, i) => { if (!opts.keepTime) r.updated = now + i * 0.001; if (coll === 'meta') S.settings = r; else S[coll].set(r.id, r); });
+  await DB.putMany(coll, recs);
+  if (!opts.quiet) { S.dirty += recs.length; await DB.set('dirty', S.dirty); scheduleAutosave(); renderSyncPill(); }
+}
+const saveSettings = () => { const f = document.getElementById('add-form'); if (f) f.dataset.ready = ''; return persist('meta', S.settings); };
+const live = () => { const out = []; for (const t of S.txns.values()) if (!t.deleted) out.push(t); return out; };
+const nm = (who) => (who === 'joint' ? 'Joint' : who === 'other' ? S.settings.other : who === 'split' ? 'Split' : who === 'skip' ? 'Skip' : S.settings.me);
+function share(t) { const a = t.amount; switch (t.who) { case 'joint': return a / 2; case 'other': return 0; case 'split': return Number(t.mine) || 0; case 'skip': return 0; default: return a; } }
+const counts = (t) => !t.deleted && !t.excl && (t.type === 'expense' || t.type === 'income');
+const isOneoff = (t) => Math.abs(share(t)) >= (S.settings.oneoff || 5000);
+function dirOf(t) { if (t.type === 'income' || t.type === 'payment') return 'in'; if (t.type === 'expense') return t.amount < 0 ? 'in' : 'out'; return t.dir || 'out'; }
+const accounts = () => S.settings.accounts || [];
+const acct = (name) => accounts().find((a) => a.name === name);
+const activeAccounts = () => accounts().filter((a) => a.active !== false).map((a) => a.name);
+function categoriesByUse() {
+  const c = new Map(); for (const t of S.txns.values()) if (!t.deleted && t.category) c.set(t.category, (c.get(t.category) || 0) + 1);
+  const listed = new Set(S.settings.categories || []);
+  const all = [...new Set([...(S.settings.categories || []), ...c.keys()])];
+  return all.sort((a, b) => (listed.has(b) - listed.has(a)) || (c.get(b) || 0) - (c.get(a) || 0) || a.localeCompare(b));
+}
+
+// ---------- Amex statements ----------
+function stmtOf(date) { const day = S.settings.stmtDay || 2; let [y, m, d] = date.split('-').map(Number); if (d < day) { m -= 1; if (m === 0) { m = 12; y -= 1; } } return `${y}-${pad(m)}`; }
+function stmtRange(key) {
+  const day = S.settings.stmtDay || 2; const [y, m] = key.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, day)); const next = new Date(Date.UTC(y, m, day)); const end = new Date(next - 86400000);
+  const f = (d) => `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10), label: `${f(start)} – ${f(end)}` };
+}
+const stmtName = (key) => { const [y, m] = key.split('-'); return `${MON[+m - 1]} ${y}`; };
+const tStmt = (t) => t.stmt || stmtOf(t.date);
+const isAmex = (t) => !!S.settings.amexAccount && t.account === S.settings.amexAccount && t.src !== 'mobills' && !t.deleted;
+function stmtKeys() {
+  const k = new Set([stmtOf(todayStr())]);
+  for (const id of S.legacy.keys()) k.add(id.replace(/^L-/, ''));
+  for (const t of S.txns.values()) if (isAmex(t)) k.add(tStmt(t));
+  return [...k].sort().reverse();
+}
+function statement(key) {
+  const txns = live().filter((t) => isAmex(t) && tStmt(t) === key);
+  const imported = txns.some((t) => t.ext);
+  const leg = S.legacy.get('L-' + key);
+  const legLines = !imported && leg ? leg.lines : [];
+  const counted = imported ? txns.filter((t) => t.ext || t.type === 'payment') : txns;
+  const notOn = imported ? txns.filter((t) => !t.ext && t.type !== 'payment') : [];
+  const r = { me: 0, joint: 0, other: 0, eme: 0, ejoint: 0, eother: 0 };
+  for (const l of legLines) { if (l.early) r['e' + l.who] += l.amount; else r[l.who] += l.amount; }
+  for (const t of counted) {
+    if (t.type === 'payment') { r['e' + (t.who === 'joint' ? 'joint' : t.who === 'other' ? 'other' : 'me')] -= Math.abs(t.amount); continue; }
+    if (t.type !== 'expense') continue;
+    const a = t.amount;
+    if (t.who === 'me') r.me += a; else if (t.who === 'joint') r.joint += a; else if (t.who === 'other') r.other += a;
+    else if (t.who === 'split') { const mine = Number(t.mine) || 0; r.me += mine; r.other += a - mine; }
+  }
+  const spend = r.me + r.joint + r.other, early = r.eme + r.ejoint + r.eother;
+  const rec = S.stmts.get(key);
+  const src = imported ? 'Imported from your Amex CSV' : legLines.length ? (txns.length ? 'Amex tracker history + entries here' : 'From your Amex tracker') : txns.length ? 'From entries here' : 'Nothing yet';
+  return { key, imported, src, ...r, spend, early, meOwes: r.me + r.eme + (r.joint + r.ejoint) / 2, otherOwes: r.other + r.eother + (r.joint + r.ejoint) / 2,
+    total: spend + early, amexTotal: rec && rec.amexTotal != null && rec.amexTotal !== '' ? Number(rec.amexTotal) : null, note: rec ? rec.note || '' : '',
+    toCheck: txns.filter((t) => t.review).length, txns, counted, legLines, notOn };
+}
+
+// ---------- merchant rules & category guesses ----------
+function rulesFor(account) { return [...S.rules.values()].filter((r) => !r.deleted && r.key && (!r.account || r.account === account)); }
+function matchRule(desc, account) { const d = String(desc || '').toUpperCase(); let hit = null; for (const r of rulesFor(account)) if (d.includes(String(r.key).toUpperCase())) hit = r; return hit; }
+let guessIndex = null;
+function buildGuessIndex() {
+  const byDesc = new Map(), byWord = new Map();
+  const STOP = new Set(['the', 'and', 'for', 'pty', 'ltd', 'com', 'www', 'aus', 'australia', 'melbourne', 'sydney', 'vic', 'nsw', 'joint', 'half', 'card', 'payment', 'purchase', 'with', 'from', 'store', 'stores']);
+  for (const t of S.txns.values()) {
+    if (t.deleted || !t.category || t.type === 'transfer') continue;
+    const k = norm(t.description).replace(/\b1\s*\/\s*2\b|\bjoint\b/g, '').trim();
+    if (!k) continue;
+    const e = byDesc.get(k) || { c: new Map(), last: null }; e.c.set(t.category, (e.c.get(t.category) || 0) + 1);
+    if (!e.last || t.date >= e.last.date) e.last = t; byDesc.set(k, e);
+    for (const w of k.split(/[^a-z0-9]+/)) { if (w.length < 3 || STOP.has(w) || /^\d+$/.test(w)) continue; const m = byWord.get(w) || new Map(); m.set(t.category, (m.get(t.category) || 0) + 1); byWord.set(w, m); }
+  }
+  guessIndex = { byDesc, byWord };
+}
+const topKey = (m) => [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+function guessCategory(desc, type) {
+  if (!guessIndex) buildGuessIndex();
+  const k = norm(desc).replace(/\b1\s*\/\s*2\b|\bjoint\b/g, '').trim();
+  const e = guessIndex.byDesc.get(k); if (e) return topKey(e.c);
+  let best = null, bestN = 0;
+  for (const w of k.split(/[^a-z0-9]+/)) { const m = guessIndex.byWord.get(w); if (!m) continue; const n = [...m.values()].reduce((a, b) => a + b, 0); if (n > bestN) { bestN = n; best = topKey(m); } }
+  return best || (type === 'income' ? 'Paybacks' : 'Other');
+}
+function lastFor(desc) { if (!guessIndex) buildGuessIndex(); const e = guessIndex.byDesc.get(norm(desc).replace(/\b1\s*\/\s*2\b|\bjoint\b/g, '').trim()); return e ? e.last : null; }
+
+// ---------- data file (sync between devices) ----------
+function payload() {
+  const pick = (m) => [...m.values()];
+  return { format: FILE_FORMAT, version: 1, app: APP_VERSION, saved: new Date().toISOString(),
+    txns: pick(S.txns), rules: pick(S.rules), stmts: pick(S.stmts), legacy: pick(S.legacy), settings: S.settings };
+}
+async function mergePayload(p) {
+  if (!p || p.format !== FILE_FORMAT) throw new Error("That isn't an Expenses data file.");
+  const stats = { added: 0, updated: 0 };
+  for (const c of COLLS) {
+    const incoming = p[c] || []; const changes = [];
+    for (const r of incoming) { if (!r || !r.id) continue; const cur = S[c].get(r.id); if (!cur) { stats.added++; changes.push(r); } else if ((r.updated || 0) > (cur.updated || 0)) { stats.updated++; changes.push(r); } }
+    if (changes.length) { changes.forEach((r) => S[c].set(r.id, r)); await DB.putMany(c, changes); }
+  }
+  if (p.settings && (p.settings.updated || 0) > (S.settings.updated || 0)) { S.settings = Object.assign(defaultSettings(), p.settings); await DB.putMany('meta', [S.settings]); stats.updated++; }
+  guessIndex = null;
+  return stats;
+}
+const fileText = () => JSON.stringify(payload());
+async function markSaved() { S.dirty = 0; S.lastSaved = Date.now(); await DB.set('dirty', 0); await DB.set('lastSaved', S.lastSaved); renderSyncPill(); }
+const canLink = () => 'showSaveFilePicker' in window;
+async function linkNewFile() {
+  const hnd = await window.showSaveFilePicker({ suggestedName: 'My expenses data.json', types: [{ description: 'Expenses data', accept: { 'application/json': ['.json'] } }] });
+  S.handle = hnd; S.handleOk = true; await DB.set('handle', hnd); await writeLinked();
+}
+async function openAndLink() {
+  const [hnd] = await window.showOpenFilePicker({ types: [{ description: 'Expenses data', accept: { 'application/json': ['.json'] } }] });
+  const p = JSON.parse(await (await hnd.getFile()).text()); const st = await mergePayload(p);
+  S.handle = hnd; S.handleOk = true; await DB.set('handle', hnd); await writeLinked(); return st;
+}
+async function writeLinked() { if (!S.handle) return; const w = await S.handle.createWritable(); await w.write(fileText()); await w.close(); await markSaved(); }
+async function checkHandle(ask) {
+  if (!S.handle || !S.handle.queryPermission) return false;
+  let p = await S.handle.queryPermission({ mode: 'readwrite' });
+  if (p !== 'granted' && ask) p = await S.handle.requestPermission({ mode: 'readwrite' });
+  S.handleOk = p === 'granted'; return S.handleOk;
+}
+async function pullLinked() { if (!S.handleOk) return null; const f = await S.handle.getFile(); if (!f.size) return null; const st = await mergePayload(JSON.parse(await f.text())); return st; }
+function scheduleAutosave() { if (!S.handle || !S.handleOk) return; clearTimeout(autosaveTimer); autosaveTimer = setTimeout(() => writeLinked().catch((e) => { S.handleOk = false; renderSyncPill(); console.warn(e); }), 1200); }
+async function saveToDevice() {
+  const name = 'My expenses data.json';
+  const file = new File([fileText()], name, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: 'My expenses data' }); await markSaved(); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+  }
+  const a = h('a', { href: URL.createObjectURL(file), download: name }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000); await markSaved(); return 'downloaded';
+}
+function pickFile(input) { return new Promise((res) => { input.value = ''; input.onchange = () => res([...input.files]); input.click(); }); }
+async function openDataFile() {
+  const [f] = await pickFile($('#file-json')); if (!f) return null;
+  const st = await mergePayload(JSON.parse(await f.text())); await DB.set('dirty', S.dirty); return st;
+}
+function renderSyncPill() {
+  const p = $('#syncpill'); const dot = $('#moredot');
+  let txt, warn = false;
+  if (S.handle && S.handleOk) txt = S.dirty ? 'Saving…' : 'Saved to file';
+  else if (S.handle && !S.handleOk) { txt = 'Reconnect file'; warn = true; }
+  else if (S.dirty) { txt = `${S.dirty} change${S.dirty === 1 ? '' : 's'} not in your file`; warn = true; }
+  else txt = S.lastSaved ? `File saved ${ago(S.lastSaved)}` : 'Data file';
+  p.textContent = txt; p.classList.toggle('warn', warn); dot.classList.toggle('hidden', !warn);
+}
+
+// ---------- CSV ----------
+function parseCSV(text) {
+  text = String(text).replace(/^\ufeff/, '');
+  const first = text.split(/\r?\n/, 1)[0];
+  const delim = [',', ';', '\t'].map((d) => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === delim) { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  return rows.filter((r) => r.some((x) => String(x).trim() !== ''));
+}
+const MONIX = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function dateParser(samples) {
+  let dmy = true;
+  for (const s of samples) { const m = String(s || '').trim().match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/); if (m && +m[2] > 12) dmy = false; }
+  return (s) => {
+    s = String(s || '').trim(); let m;
+    if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})/))) return `${m[1]}-${m[2]}-${m[3]}`;
+    if ((m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/))) { let d = +m[1], mo = +m[2], y = +m[3]; if (!dmy) [d, mo] = [mo, d]; if (y < 100) y += 2000; if (mo < 1 || mo > 12 || d < 1 || d > 31) return null; return `${y}-${pad(mo)}-${pad(d)}`; }
+    if ((m = s.match(/^(\d{1,2})[\s-]+([A-Za-z]{3})[a-z]*[\s-]+(\d{2,4})/))) { const mo = MONIX[m[2].toLowerCase()]; if (!mo) return null; let y = +m[3]; if (y < 100) y += 2000; return `${y}-${pad(mo)}-${pad(+m[1])}`; }
+    return null;
+  };
+}
+function parseAmount(s) {
+  if (s == null) return null; let t = String(s).trim(); if (!t) return null; let neg = false;
+  if (/^\(.*\)$/.test(t)) { neg = true; t = t.slice(1, -1); }
+  if (/\s*CR$/i.test(t)) { t = t.replace(/\s*CR$/i, ''); neg = !neg; } else t = t.replace(/\s*DR$/i, '');
+  t = t.replace(/AUD|\$|,|\s/gi, '');
+  if (t.startsWith('-')) { neg = !neg; t = t.slice(1); } else if (t.startsWith('+')) t = t.slice(1);
+  const v = parseFloat(t); if (!isFinite(v)) return null; return neg ? -v : v;
+}
+function guessMapping(headers) {
+  const H = headers.map((x) => String(x).toLowerCase().trim());
+  const find = (res, not = []) => { for (const re of res) { const i = H.findIndex((x, ix) => re.test(x) && !not.includes(ix)); if (i >= 0) return i; } return -1; };
+  const date = find([/^date$/, /^transaction date$/, /^time$/, /^posted date$/, /^effective date$/, /date/]);
+  const desc = find([/^description$/, /^payee$/, /^narrative$/, /^transaction details$/, /description/, /details/, /merchant/, /memo/, /narration/], [date]);
+  const amount = find([/^amount$/, /^total \(aud\)$/, /^amount \(aud\)$/, /^transaction amount$/, /amount/, /^value$/], [date, desc]);
+  const debit = amount < 0 ? find([/debit/, /withdrawal/, /money out/, /^out$/]) : -1;
+  const credit = amount < 0 ? find([/credit/, /deposit/, /money in/, /^in$/]) : -1;
+  const member = find([/card ?member/, /cardholder/]);
+  return { date, desc, amount, debit, credit, member };
+}
+function readLines(rows, map, outIs) {
+  const hasHeader = map.hasHeader !== false;
+  const body = hasHeader ? rows.slice(1) : rows;
+  const pd = dateParser(body.map((r) => r[map.date]));
+  const out = [], bad = [];
+  for (const r of body) {
+    const date = pd(r[map.date]);
+    let v = null;
+    if (map.amount >= 0) v = parseAmount(r[map.amount]);
+    else { const d = parseAmount(r[map.debit]), c = parseAmount(r[map.credit]); if (d) v = -Math.abs(d); else if (c) v = Math.abs(c); }
+    if (!date || v == null || v === 0) { bad.push(r); continue; }
+    const isOut = map.amount >= 0 ? (outIs === 'positive' ? v > 0 : v < 0) : v < 0;
+    out.push({ date, desc: String(r[map.desc] ?? '').replace(/\s+/g, ' ').trim(), amt: r2(Math.abs(v)), dir: isOut ? 'out' : 'in', member: map.member >= 0 ? String(r[map.member] || '').trim() : '' });
+  }
+  return { lines: out, bad };
+}
+function buildReview(account, lines) {
+  const a = acct(account) || { kind: 'bank' }; const isCard = a.kind === 'credit_card'; const amexAcct = account === S.settings.amexAccount;
+  const all = live(); const existing = new Set(all.filter((t) => t.ext).map((t) => t.ext));
+  const cands = all.filter((t) => t.account === account && !t.ext && t.src !== 'mobills');
+  const used = new Set(); const occ = new Map();
+  const members = new Map(); lines.forEach((l) => l.member && members.set(l.member, (members.get(l.member) || 0) + 1));
+  const mainMember = topKey(members);
+  return lines.map((l) => {
+    const base = `${account}|${l.date}|${l.dir}|${l.amt.toFixed(2)}|${norm(l.desc)}`; const n = (occ.get(base) || 0) + 1; occ.set(base, n);
+    const r = { ...l, ext: base + '|' + n, include: true, remember: false, note: l.member && l.member !== mainMember ? `On ${l.member}'s card` : '' };
+    if (existing.has(r.ext)) return Object.assign(r, { status: 'dup', include: false });
+    let best = null, bd = 1e9;
+    for (const t of cands) {
+      if (used.has(t.id) || dirOf(t) !== l.dir || Math.abs(Math.abs(t.amount) - l.amt) > 0.005) continue;
+      const dd = Math.abs(dnum(t.date) - dnum(l.date)); if (dd > (S.settings.matchDays ?? 3)) continue; if (dd < bd) { bd = dd; best = t; }
+    }
+    if (best) { used.add(best.id); return Object.assign(r, { status: 'matched', match: best, type: best.type, who: best.who, category: best.category }); }
+    const rule = matchRule(l.desc, account);
+    const looksPayment = isCard && l.dir === 'in' && /payment|thank you/i.test(l.desc);
+    if (rule && rule.who === 'skip') Object.assign(r, { status: 'rule', why: rule.key, type: 'transfer', who: 'skip', category: rule.category || 'Transfer' });
+    else if (rule) Object.assign(r, { status: 'rule', why: rule.key, type: l.dir === 'out' || isCard ? 'expense' : 'income', who: rule.who || 'me', category: rule.category || guessCategory(l.desc) });
+    else if (looksPayment) Object.assign(r, { status: 'payment', type: 'transfer', who: 'skip', category: 'Transfer' });
+    else Object.assign(r, { status: 'new', type: l.dir === 'out' || isCard ? 'expense' : 'income', who: 'me', category: guessCategory(l.desc, l.dir === 'out' || isCard ? 'expense' : 'income') });
+    r.ruleKey = suggestKey(l.desc); r.amexAcct = amexAcct;
+    return r;
+  });
+}
+function suggestKey(desc) { const w = String(desc || '').toUpperCase().replace(/[^A-Z0-9 &'-]/g, ' ').split(/\s+/).filter((x) => x.length > 1 && !/^\d+$/.test(x)); return w.slice(0, w[0] && w[0].length <= 3 ? 2 : 1).join(' '); }
+async function applyReview(account, rows) {
+  const recs = [], rules = []; let added = 0, matched = 0;
+  for (const r of rows) {
+    if (!r.include || r.status === 'dup') continue;
+    const amount = r.type === 'expense' && r.dir === 'in' ? -r.amt : r.amt;
+    if (r.status === 'matched') {
+      const t = Object.assign({}, r.match, { ext: r.ext, csvDate: r.date });
+      if (r.amexAcct && stmtOf(r.date) !== tStmt(r.match)) t.stmt = stmtOf(r.date);
+      recs.push(t); matched++; continue;
+    }
+    const t = { id: uid(), date: r.date, type: r.type, amount: r.type === 'transfer' ? r.amt : amount, dir: r.dir, who: r.type === 'income' ? 'me' : r.who, category: r.category,
+      account, description: r.desc, note: r.note || '', src: 'csv', ext: r.ext, review: r.status === 'new', created: Date.now() };
+    if (r.who === 'split') t.mine = r2(Number(r.mine) || 0);
+    recs.push(t); added++;
+    if (r.remember && r.ruleKey) rules.push({ id: uid(), key: r.ruleKey.trim(), who: r.who, category: r.type === 'transfer' ? 'Transfer' : r.category, account: '' });
+  }
+  if (recs.length) await persist('txns', recs);
+  if (rules.length) await persist('rules', rules);
+  guessIndex = null;
+  return { added, matched, rules: rules.length };
+}
+
+// ---------- Mobills export import ----------
+function parseMobills(text, name) {
+  const rows = parseCSV(text); const H = rows[0].map((x) => x.trim());
+  const ix = (n) => H.indexOf(n);
+  const kind = H.includes('Data da Transferência') ? 'trf' : H.includes('Cartão') ? 'card' : H.includes('Data da Receita') ? 'inc' : H.includes('Data da Despesa') ? 'exp' : null;
+  if (!kind) throw new Error(`${name} doesn't look like a Mobills export.`);
+  const dcol = ix({ trf: 'Data da Transferência', card: 'Data da Despesa', inc: 'Data da Receita', exp: 'Data da Despesa' }[kind]);
+  const money = (s) => { s = String(s || '').trim(); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); return r2(parseFloat(s) || 0); };
+  const out = [];
+  for (const r of rows.slice(1)) {
+    const g = (n) => (ix(n) >= 0 ? String(r[ix(n)] ?? '').trim() : '');
+    const dm = String(r[dcol] || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); if (!dm) continue;
+    const date = `${dm[3]}-${dm[2]}-${dm[1]}`; const desc = g('Descrição').replace(/"/g, '').trim();
+    const cat = g('Categoria'); const account = g('Conta') || g('Cartão'); const amount = money(g('Valor'));
+    let id, type, dir = 'out';
+    if (kind === 'trf') { dir = /entrada/i.test(desc) ? 'in' : 'out'; id = `TRF-${g('Id')}-${dir.toUpperCase()}`; type = 'transfer'; }
+    else { id = `${{ exp: 'EXP', card: 'CARD', inc: 'INC' }[kind]}-${g('Id')}`; type = cat === 'Transfer' ? 'transfer' : kind === 'inc' ? 'income' : 'expense'; if (kind === 'inc') dir = 'in'; }
+    const excl = g('Ignorada') === 'True' || /^(balance adjustment|adjustment|amex adjust)$/i.test(desc);
+    out.push({ id, date, type, dir, amount, who: 'me', category: type === 'transfer' ? 'Transfer' : cat, account, description: kind === 'trf' ? (dir === 'out' ? 'Transfer out' : 'Transfer in') : desc,
+      note: g('Observação'), src: 'mobills', excl: excl || undefined, shared: /\b1\s*\/\s*2\b|\bjoint\b/i.test(desc) || undefined });
+  }
+  return out;
+}
+
+// ---------- navigation ----------
+let VIEW = 'add';
+function go(v) {
+  VIEW = v; $$('section.view').forEach((s) => s.classList.toggle('on', s.id === 'view-' + v));
+  $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+  $('#tabs').classList.toggle('hidden', v === 'welcome');
+  render(); window.scrollTo(0, 0);
+}
+function render() {
+  renderSyncPill();
+  if (VIEW === 'add') renderAdd(); else if (VIEW === 'activity') renderActivity(); else if (VIEW === 'amex') renderAmex();
+  else if (VIEW === 'insights') renderInsights(); else if (VIEW === 'more') renderMore();
+}
+
+// ---------- transaction form (add + edit) ----------
+const TYPES = [['expense', 'Expense'], ['refund', 'Refund'], ['income', 'Income'], ['transfer', 'Transfer'], ['payment', 'Paid the card early']];
+function txnForm(container, t, onDone) {
+  const isNew = !t;
+  const last = live().filter((x) => x.src === 'app').sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+  const st = t ? { ...t, kind: t.type === 'expense' && t.amount < 0 ? 'refund' : t.type, amountAbs: Math.abs(t.amount) }
+    : { kind: 'expense', amountAbs: '', date: todayStr(), who: 'me', account: (window.__preAccount || (last && activeAccounts().includes(last.account) ? last.account : activeAccounts()[0])) || '', category: '', description: '', note: '' };
+  const touched = { category: !isNew, account: !isNew, who: !isNew };
+  container.replaceChildren();
+  const amountIn = h('input', { type: 'text', inputmode: 'decimal', class: 'amount', placeholder: '$0.00', 'aria-label': 'Amount', value: st.amountAbs === '' ? '' : String(st.amountAbs) });
+  const listId = 'dl' + uid();
+  const descIn = h('input', { type: 'text', list: listId, placeholder: 'What was it?', 'aria-label': 'Description', value: st.description || '', autocomplete: 'off' });
+  const dl = h('datalist', { id: listId });
+  const seen = new Set(); live().sort((a, b) => (b.date > a.date ? 1 : -1)).some((x) => { const d = x.description; if (d && !seen.has(d.toLowerCase()) && x.type !== 'transfer') { seen.add(d.toLowerCase()); dl.append(h('option', { value: d })); } return seen.size >= 400; });
+  const typeSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Type' });
+  const whoSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who' });
+  const mineIn = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'My part, e.g. 12.50', value: st.who === 'split' ? String(st.mine ?? '') : '' });
+  const catSel = h('select', { 'aria-label': 'Category' }, h('option', { value: '', text: 'Pick a category' }), categoriesByUse().map((c) => h('option', { value: c, text: c, selected: c === st.category })));
+  const acctSel = h('select', { 'aria-label': 'Account' }, [...new Set([...activeAccounts(), ...(st.account ? [st.account] : [])])].map((a) => h('option', { value: a, text: a, selected: a === st.account })));
+  const dateIn = h('input', { type: 'date', value: st.date, 'aria-label': 'Date' });
+  const noteIn = h('input', { type: 'text', placeholder: 'Note (optional)', value: st.note || '', 'aria-label': 'Note' });
+  const stmtSel = h('select', { 'aria-label': 'Amex statement' });
+  const whoWrap = h('label', { class: 'f' }, h('span', { text: 'Who is it for?' }), whoSeg, h('div', { class: 'split hidden', style: 'margin-top:8px' }, mineIn));
+  const stmtWrap = h('label', { class: 'f hidden' }, h('span', { text: 'Amex statement' }), stmtSel);
+  const preview = h('div', { class: 'tiny muted', style: 'margin:-4px 0 12px' });
+  function drawType() { typeSeg.replaceChildren(...TYPES.map(([k, lab]) => h('button', { type: 'button', class: st.kind === k ? 'on' : '', text: lab, onclick: () => { st.kind = k; if (k === 'payment' && !touched.category) st.category = 'Early payment'; drawType(); drawWho(); } }))); }
+  function drawWho() {
+    const payer = st.kind === 'payment';
+    const opts = payer ? [['me', S.settings.me], ['other', S.settings.other], ['joint', 'Both']] : [['me', S.settings.me], ['joint', 'Joint ½'], ['other', S.settings.other], ['split', 'Split…']];
+    if (!opts.some((o) => o[0] === st.who)) st.who = 'me';
+    whoWrap.querySelector('span').textContent = payer ? 'Who paid?' : 'Who is it for?';
+    whoSeg.replaceChildren(...opts.map(([k, lab]) => h('button', { type: 'button', class: st.who === k ? 'on' : '', text: lab, onclick: () => { st.who = k; touched.who = true; drawWho(); } })));
+    whoWrap.querySelector('.split').classList.toggle('hidden', st.who !== 'split');
+    whoWrap.classList.toggle('hidden', st.kind === 'income' || st.kind === 'transfer');
+    const isAm = acctSel.value === S.settings.amexAccount;
+    stmtWrap.classList.toggle('hidden', !(isAm && !isNew));
+    if (isAm && !isNew) { const cur = stmtOf(dateIn.value || st.date); const keys = [...new Set([cur, ...stmtKeys()])].sort().reverse(); const sel = st.stmt || cur; stmtSel.replaceChildren(...keys.map((k) => h('option', { value: k, text: stmtName(k) + (k === cur ? ' (by date)' : ''), selected: k === sel }))); }
+    drawPreview();
+  }
+  function drawPreview() {
+    const a = parseAmount(amountIn.value) || 0;
+    if (!a || st.kind === 'income' || st.kind === 'transfer' || st.kind === 'payment') { preview.textContent = ''; return; }
+    const mine = st.who === 'joint' ? a / 2 : st.who === 'other' ? 0 : st.who === 'split' ? parseAmount(mineIn.value) || 0 : a;
+    preview.textContent = `Counts as ${money(st.kind === 'refund' ? -mine : mine)} of your spending.`;
+  }
+  descIn.addEventListener('change', () => { const l = lastFor(descIn.value); if (!l) { if (!touched.category && descIn.value) { const g = guessCategory(descIn.value); if (g) catSel.value = g; } return; }
+    if (!touched.category && l.category) catSel.value = l.category; if (!touched.account && activeAccounts().includes(l.account)) acctSel.value = l.account; if (!touched.who && l.who && l.who !== 'skip' && l.src !== 'mobills') { st.who = l.who; drawWho(); } });
+  catSel.addEventListener('change', () => { touched.category = true; });
+  acctSel.addEventListener('change', () => { touched.account = true; drawWho(); });
+  dateIn.addEventListener('change', drawWho);
+  amountIn.addEventListener('input', drawPreview); mineIn.addEventListener('input', drawPreview);
+  const err = h('p', { class: 'small bad hidden' });
+  const saveBtn = h('button', { type: 'button', class: 'btn primary block', text: isNew ? 'Save' : 'Save changes' });
+  saveBtn.addEventListener('click', async () => {
+    const a = parseAmount(amountIn.value);
+    const problems = [];
+    if (!a || a <= 0) problems.push('an amount');
+    if (!descIn.value.trim()) problems.push('a description');
+    if (!dateIn.value) problems.push('a date');
+    if (!acctSel.value) problems.push('an account (add one under More)');
+    if (st.who === 'split' && !(st.kind === 'income' || st.kind === 'transfer')) { const m = parseAmount(mineIn.value); if (m == null || m < 0 || m > a) problems.push('your part of the split (between $0 and the amount)'); }
+    if (problems.length) { err.textContent = 'Add ' + problems.join(', ') + '.'; err.classList.remove('hidden'); return; }
+    const rec = Object.assign(t ? { ...t } : { id: uid(), src: 'app', created: Date.now() }, {
+      date: dateIn.value, type: st.kind === 'refund' ? 'expense' : st.kind, amount: r2(st.kind === 'refund' ? -a : a), description: descIn.value.trim(),
+      category: catSel.value || (st.kind === 'payment' ? 'Early payment' : st.kind === 'transfer' ? 'Transfer' : guessCategory(descIn.value, st.kind)),
+      account: acctSel.value, note: noteIn.value.trim(), who: st.kind === 'income' ? 'me' : st.kind === 'transfer' ? 'skip' : st.who, review: false });
+    if (rec.who === 'split') rec.mine = r2(parseAmount(mineIn.value) || 0); else delete rec.mine;
+    if (!stmtWrap.classList.contains('hidden')) { const sel = stmtSel.value; rec.stmt = sel && sel !== stmtOf(rec.date) ? sel : undefined; } else if (isNew) delete rec.stmt;
+    if (rec.type === 'transfer' && !rec.dir) rec.dir = 'out';
+    const prev = t ? { ...t } : null;
+    await persist('txns', rec); guessIndex = null;
+    onDone && onDone(rec);
+    if (isNew) toast(`Saved ${money(a)} · ${rec.description}`, 'Undo', async () => { rec.deleted = true; await persist('txns', rec); render(); });
+    else toast('Changes saved', 'Undo', async () => { await persist('txns', prev); render(); });
+  });
+  container.append(dl,
+    h('label', { class: 'f' }, h('span', { text: 'Amount' }), amountIn), preview,
+    h('label', { class: 'f' }, h('span', { text: 'Description' }), descIn),
+    h('label', { class: 'f' }, h('span', { text: 'Type' }), typeSeg), whoWrap,
+    h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Category' }), catSel), h('label', { class: 'f' }, h('span', { text: 'Account' }), acctSel)),
+    h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Date' }), dateIn), h('label', { class: 'f' }, h('span', { text: 'Note' }), noteIn)),
+    stmtWrap, err, saveBtn);
+  drawType(); drawWho();
+  return { focus: () => amountIn.focus() };
+}
+
+// ---------- Add view ----------
+function txnRow(t, opts = {}) {
+  const sh = share(t); const isRefund = t.type === 'expense' && t.amount < 0;
+  const sign = t.type === 'income' || isRefund || (t.type === 'transfer' && dirOf(t) === 'in') || t.type === 'payment' ? '+' : '−';
+  const cls = t.type === 'income' ? 'good' : '';
+  const sub = [opts.day === false ? null : fmtDate(t.date), t.category, t.account].filter(Boolean).join(' · ');
+  const whoChip = t.type === 'expense' && t.who && t.who !== 'me' ? h('span', { class: 'chip ' + t.who, text: t.who === 'split' ? `Split, mine ${money(t.mine || 0)}` : nm(t.who) }) : null;
+  return h('div', { class: 'item', role: 'button', tabindex: '0', onclick: () => openEdit(t), onkeydown: (e) => { if (e.key === 'Enter') openEdit(t); } },
+    h('div', { class: 'd' }, h('div', { class: 't' }, t.description || '(no description)', whoChip, t.review ? h('span', { class: 'chip check', text: 'check' }) : null,
+      t.type === 'transfer' ? h('span', { class: 'chip', text: 'transfer' }) : null, t.type === 'payment' ? h('span', { class: 'chip', text: 'paid card' }) : null, t.excl ? h('span', { class: 'chip', text: 'not counted' }) : null),
+    h('div', { class: 's', text: sub })),
+    h('div', { class: 'a ' + cls }, h('div', { text: `${sign}${money(Math.abs(t.amount)).replace('-', '')}` }), t.type === 'expense' && Math.abs(sh - t.amount) > 0.004 ? h('div', { class: 's', text: `yours ${money(sh)}` }) : null));
+}
+function renderAdd() {
+  const f = $('#add-form');
+  if (!f.dataset.ready) { f.dataset.ready = '1'; txnForm(f, null, () => { f.dataset.ready = ''; renderAdd(); }); }
+  const recent = live().filter((t) => t.src !== 'mobills').sort((a, b) => (b.created || b.updated || 0) - (a.created || a.updated || 0)).slice(0, 12);
+  const list = recent.length ? recent : live().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 8);
+  $('#recent').replaceChildren(...(list.length ? list.map((t) => txnRow(t)) : [h('div', { class: 'empty', text: 'Nothing here yet.' })]));
+}
+
+// ---------- edit sheet ----------
+function sheet(title, body, opts = {}) {
+  const bg = h('div', { class: 'sheet-bg', onclick: (e) => { if (e.target === bg) close(); } });
+  const sh = h('div', { class: 'sheet' + (opts.wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
+  const close = () => { bg.remove(); document.removeEventListener('keydown', esc); opts.onClose && opts.onClose(); };
+  const esc = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', esc);
+  sh.append(h('div', { class: 'sheet-head' }, h('h2', { text: title }), ...(opts.actions || []), h('button', { class: 'btn small', type: 'button', text: 'Close', onclick: close })), body);
+  bg.append(sh); document.body.append(bg); return close;
+}
+function openEdit(t) {
+  const body = h('div');
+  const close = sheet('Edit', body, { onClose: () => render() });
+  txnForm(body, t, () => close());
+  const foot = h('div', { class: 'row', style: 'margin-top:12px' });
+  if (t.review) foot.append(h('button', { class: 'btn', type: 'button', text: 'Looks right', onclick: async () => { await persist('txns', { ...t, review: false }); close(); } }));
+  foot.append(h('button', { class: 'btn danger', type: 'button', text: 'Delete', onclick: async () => { const rec = { ...t, deleted: true }; await persist('txns', rec); close(); toast('Deleted', 'Undo', async () => { await persist('txns', { ...t, deleted: false }); render(); }); } }));
+  const info = [t.src === 'mobills' ? 'From your Mobills history: the amount is what you recorded (your share).' : null, t.src === 'csv' ? 'Imported from a CSV.' : null, t.ext && t.src === 'app' ? 'Matched to a CSV line.' : null, t.orig ? `Originally ${t.orig.amount} ${t.orig.cur}.` : null].filter(Boolean);
+  if (info.length) body.append(h('p', { class: 'tiny muted', text: info.join(' ') }));
+  body.append(foot);
+}
+
+// ---------- Activity view ----------
+let actLimit = 150;
+function renderActivity() {
+  const sel = (id, opts, cur) => { const s = $(id); const v = s.value || cur || ''; s.replaceChildren(...opts.map(([val, lab]) => h('option', { value: val, text: lab }))); s.value = opts.some((o) => o[0] === v) ? v : opts[0][0]; };
+  const all = live();
+  const months = [...new Set(all.map((t) => t.date.slice(0, 7)))].sort().reverse();
+  sel('#f-month', [['', 'All dates'], ...[...new Set(months.map((m) => m.slice(0, 4)))].map((y) => [y, y]), ...months.slice(0, 36).map((m) => [m, stmtName(m)])]);
+  sel('#f-account', [['', 'All accounts'], ...[...new Set(all.map((t) => t.account))].sort().map((a) => [a, a])]);
+  sel('#f-cat', [['', 'All categories'], ...[...new Set(all.map((t) => t.category).filter(Boolean))].sort().map((c) => [c, c])]);
+  sel('#f-who', [['', 'Anyone'], ['me', S.settings.me], ['joint', 'Joint'], ['other', S.settings.other], ['split', 'Split']]);
+  const q = norm($('#q').value), mo = $('#f-month').value, ac = $('#f-account').value, ca = $('#f-cat').value, wh = $('#f-who').value, ck = $('#f-check').checked;
+  const rows = all.filter((t) => (!mo || t.date.startsWith(mo)) && (!ac || t.account === ac) && (!ca || t.category === ca) && (!wh || t.who === wh) && (!ck || t.review)
+    && (!q || norm(`${t.description} ${t.category} ${t.note || ''} ${t.account}`).includes(q))).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0)));
+  const spent = rows.filter((t) => counts(t) && t.type === 'expense').reduce((s, t) => s + share(t), 0);
+  const inc = rows.filter((t) => counts(t) && t.type === 'income').reduce((s, t) => s + share(t), 0);
+  const nCheck = all.filter((t) => t.review).length;
+  $('#act-sum').replaceChildren(`${rows.length.toLocaleString()} transactions · your spending ${money(spent)} · income ${money(inc)}`, nCheck ? h('span', { class: 'chip check', text: `${nCheck} to check` }) : null);
+  const list = $('#act-list'); list.replaceChildren();
+  let lastDay = '';
+  for (const t of rows.slice(0, actLimit)) { if (t.date !== lastDay) { lastDay = t.date; list.append(h('div', { class: 'daylab', text: fmtDay(t.date) })); } list.append(txnRow(t, { day: false })); }
+  if (!rows.length) list.append(h('div', { class: 'empty', text: 'No transactions match.' }));
+  $('#act-more').classList.toggle('hidden', rows.length <= actLimit);
+  $('#act-export').onclick = () => downloadCSV(rows, 'Expenses export ' + todayStr() + '.csv');
+}
+function csvCell(v) { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function downloadCSV(rows, name) {
+  const cols = ['id', 'date', 'type', 'amount', 'my_share', 'who', 'category', 'account', 'description', 'note', 'source', 'amex_statement', 'counted'];
+  const lines = [cols.join(',')].concat(rows.map((t) => [t.id, t.date, t.type, r2(t.amount), r2(share(t)), t.who, t.category, t.account, t.description, t.note, t.src, isAmex(t) ? tStmt(t) : '', counts(t) ? 1 : 0].map(csvCell).join(',')));
+  const a = h('a', { href: URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' })), download: name }); document.body.append(a); a.click(); a.remove();
+}
+
+// ---------- CSV import flow ----------
+async function startImport(defaultAccount) {
+  const [f] = await pickFile($('#file-csv')); if (!f) return;
+  const rows = parseCSV(await f.text());
+  if (rows.length < 1) return toast("That file is empty.");
+  const body = h('div'); const close = sheet('Import ' + f.name, body, { wide: true, onClose: () => render() });
+  const accts = activeAccounts().length ? activeAccounts() : accounts().map((a) => a.name);
+  let account = defaultAccount || (/amex|american express/i.test(f.name) && S.settings.amexAccount) || accts[0];
+  const looksHeader = (r) => !r.some((c) => dateParser([c])(c) && parseAmount(c) == null) || r.some((c) => /date|description|amount|payee|narrative/i.test(c));
+  const hasHeader = looksHeader(rows[0]);
+  const headers = hasHeader ? rows[0] : rows[0].map((_, i) => 'Column ' + (i + 1));
+  let map, outIs;
+  function setupMap() {
+    const saved = (S.settings.csvMaps || {})[account];
+    const sig = headers.join('|');
+    if (saved && saved.sig === sig) { map = { ...saved }; outIs = saved.outIs; return; }
+    map = { ...guessMapping(headers), hasHeader, sig };
+    const a = acct(account) || {}; const isCard = a.kind === 'credit_card';
+    if (map.amount >= 0) {
+      const pays = rows.slice(hasHeader ? 1 : 0).filter((r) => /payment|thank you/i.test(r[map.desc] || '')).map((r) => parseAmount(r[map.amount])).filter((v) => v != null);
+      outIs = pays.length ? (pays.filter((v) => v < 0).length >= pays.length / 2 ? 'positive' : 'negative') : isCard ? 'positive' : 'negative';
+    } else outIs = 'negative';
+  }
+  setupMap();
+  function draw() {
+    const colSel = (key, label, optional) => h('label', { class: 'f', style: 'margin:0' }, h('span', { text: label }), h('select', { onchange: (e) => { map[key] = +e.target.value; draw(); } },
+      optional ? h('option', { value: -1, text: '(none)', selected: map[key] < 0 }) : null, headers.map((hd, i) => h('option', { value: i, text: hd || 'Column ' + (i + 1), selected: map[key] === i }))));
+    const { lines, bad } = map.date >= 0 && map.desc >= 0 && (map.amount >= 0 || map.debit >= 0 || map.credit >= 0) ? readLines(rows, map, outIs) : { lines: [], bad: [] };
+    const review = buildReview(account, lines);
+    const cats = categoriesByUse();
+    const showWho = true;
+    const tbody = h('tbody');
+    const counts2 = { matched: 0, rule: 0, new: 0, dup: 0, payment: 0 }; review.forEach((r) => counts2[r.status]++);
+    for (const r of review) {
+      const tr = h('tr', { class: 'rv-row' + (r.include ? '' : ' skip') });
+      const statusTxt = { matched: '✓ Matches your entry', rule: `Rule: ${r.why}`, new: 'New – check', dup: 'Already imported', payment: 'Card payment (skipped)' }[r.status];
+      const inc = h('input', { type: 'checkbox', checked: r.include, disabled: r.status === 'dup', 'aria-label': 'Include', onchange: (e) => { r.include = e.target.checked; tr.classList.toggle('skip', !r.include); } });
+      const typeSel = h('select', { disabled: r.status === 'matched' || r.status === 'dup', onchange: (e) => { r.type = e.target.value; if (r.type === 'transfer') r.who = 'skip'; else if (r.who === 'skip') r.who = 'me'; whoSel.value = r.who; } },
+        [['expense', r.dir === 'in' ? 'Refund' : 'Expense'], ['income', 'Income'], ['transfer', 'Transfer / skip']].map(([v, l]) => h('option', { value: v, text: l, selected: r.type === v })));
+      const mineIn = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'mine', style: 'width:70px;min-height:34px;padding:4px 6px', class: r.who === 'split' ? '' : 'hidden', onchange: (e) => { r.mine = parseAmount(e.target.value); } });
+      const whoSel = h('select', { disabled: r.status === 'matched' || r.status === 'dup', onchange: (e) => { r.who = e.target.value; mineIn.classList.toggle('hidden', r.who !== 'split'); if (r.who === 'skip') { r.type = 'transfer'; typeSel.value = 'transfer'; } else if (r.type === 'transfer') { r.type = 'expense'; typeSel.value = 'expense'; } } },
+        [['me', S.settings.me], ['joint', 'Joint ½'], ['other', S.settings.other], ['split', 'Split'], ['skip', 'Skip']].map(([v, l]) => h('option', { value: v, text: l, selected: r.who === v })));
+      const catSel = h('select', { disabled: r.status === 'matched' || r.status === 'dup', onchange: (e) => { r.category = e.target.value; } }, [...new Set([r.category, ...cats])].filter(Boolean).map((c) => h('option', { value: c, text: c, selected: c === r.category })));
+      const rem = r.status === 'new' ? h('label', { class: 'tiny muted', style: 'display:block;margin-top:4px' }, h('input', { type: 'checkbox', onchange: (e) => { r.remember = e.target.checked; keyIn.classList.toggle('hidden', !r.remember); } }), ' Always for ', h('input', { type: 'text', value: r.ruleKey, class: 'hidden', style: 'width:120px;min-height:28px;padding:2px 6px', onchange: (e) => { r.ruleKey = e.target.value; } })) : null;
+      const keyIn = rem ? rem.querySelector('input[type=text]') : null;
+      if (rem) rem.childNodes[1].textContent = ` Always do this for "${r.ruleKey}" `;
+      tr.append(h('td', {}, inc), h('td', { class: 'small', text: fmtDate(r.date) }), h('td', { class: 'small' }, r.desc, r.note ? h('div', { class: 'tiny muted', text: r.note }) : null, r.status === 'matched' ? h('div', { class: 'tiny muted', text: `Your entry: ${r.match.description} (${fmtDate(r.match.date)})` }) : null, rem),
+        h('td', { class: 'n small', text: (r.dir === 'in' ? '+' : '') + money(r.amt) }), h('td', {}, h('span', { class: 'status ' + r.status, text: statusTxt })),
+        h('td', {}, typeSel), h('td', {}, whoSel, mineIn), h('td', {}, catSel));
+      tbody.append(tr);
+    }
+    const accSel = h('select', { onchange: (e) => { account = e.target.value; setupMap(); draw(); } }, accts.map((a) => h('option', { value: a, text: a, selected: a === account })));
+    const signSel = map.amount >= 0 ? h('label', { class: 'f', style: 'margin:0' }, h('span', { text: 'Money out (spending) is shown as' }), h('select', { onchange: (e) => { outIs = e.target.value; draw(); } },
+      h('option', { value: 'negative', text: 'Negative amounts', selected: outIs === 'negative' }), h('option', { value: 'positive', text: 'Positive amounts', selected: outIs === 'positive' }))) : null;
+    const go2 = h('button', { class: 'btn primary', type: 'button', text: 'Import ticked lines', disabled: !review.some((r) => r.include && r.status !== 'dup'), onclick: async () => {
+      S.settings.csvMaps = { ...(S.settings.csvMaps || {}), [account]: { ...map, outIs } }; await saveSettings();
+      const res = await applyReview(account, review); close();
+      toast(`Imported: ${res.added} new, ${res.matched} matched to your entries${res.rules ? `, ${res.rules} rule${res.rules > 1 ? 's' : ''} saved` : ''}.`);
+      if (account === S.settings.amexAccount) go('amex'); else render();
+    } });
+    body.replaceChildren(
+      h('div', { class: 'grid2', style: 'margin-bottom:10px' },
+        h('div', {}, h('label', { class: 'f', style: 'margin:0 0 8px' }, h('span', { text: 'Which account is this file from?' }), accSel), signSel),
+        h('div', { class: 'two' }, colSel('date', 'Date column'), colSel('desc', 'Description column'), map.amount >= 0 || (map.debit < 0 && map.credit < 0) ? colSel('amount', 'Amount column') : h('div', {}, colSel('debit', 'Money out column', true), colSel('credit', 'Money in column', true)), colSel('member', 'Card member column', true))),
+      h('p', { class: 'small muted' }, `${review.length} lines: ${counts2.matched} match entries you made, ${counts2.rule} follow your rules, ${counts2.new} new to check, ${counts2.payment} card payments skipped, ${counts2.dup} already imported.`, bad.length ? ` ${bad.length} rows couldn't be read (no date or amount) and are left out.` : ''),
+      review.length ? h('div', { class: 'scroll' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, ['', 'Date', 'Description', 'Amount', 'Status', 'Type', 'Who', 'Category'].map((x) => h('th', { text: x })))), tbody))
+        : h('div', { class: 'empty', text: 'No lines could be read. Check the columns above.' }),
+      h('div', { class: 'row', style: 'margin-top:12px;justify-content:flex-end' }, go2));
+  }
+  draw();
+}
+async function startMobillsImport() {
+  const files = await pickFile($('#file-mobills')); if (!files.length) return;
+  let recs = [], errs = [];
+  for (const f of files) { try { recs = recs.concat(parseMobills(await f.text(), f.name)); } catch (e) { errs.push(e.message); } }
+  const fresh = recs.filter((r) => !S.txns.has(r.id));
+  const accs = new Set(accounts().map((a) => a.name));
+  for (const r of fresh) if (!accs.has(r.account)) { accs.add(r.account); S.settings.accounts.push({ name: r.account, kind: 'bank', active: false }); }
+  if (fresh.length) { await persist('txns', fresh); await saveSettings(); }
+  guessIndex = null;
+  toast(`${fresh.length} new from Mobills, ${recs.length - fresh.length} already here.${errs.length ? ' ' + errs.join(' ') : ''}`);
+  render();
+}
+
+// ---------- Amex view ----------
+let amexKey = null;
+function renderAmex() {
+  const box = $('#amex-body'); box.replaceChildren();
+  if (!S.settings.amexAccount) { box.append(h('div', { class: 'card' }, h('h2', { text: 'Amex split' }), h('p', { class: 'muted', text: 'Pick which account is your shared Amex card under More → Accounts to use statements and the split.' }))); return; }
+  const keys = stmtKeys(); if (!amexKey || !keys.includes(amexKey)) amexKey = stmtOf(todayStr());
+  const s = statement(amexKey); const rng = stmtRange(amexKey);
+  const idx = keys.indexOf(amexKey);
+  const nav = h('div', { class: 'stmtnav' },
+    h('button', { class: 'btn small', type: 'button', text: '‹', 'aria-label': 'Older statement', disabled: idx >= keys.length - 1, onclick: () => { amexKey = keys[idx + 1]; renderAmex(); } }),
+    h('select', { 'aria-label': 'Statement', onchange: (e) => { amexKey = e.target.value; renderAmex(); } }, keys.map((k) => h('option', { value: k, text: `${stmtName(k)} statement`, selected: k === amexKey }))),
+    h('button', { class: 'btn small', type: 'button', text: '›', 'aria-label': 'Newer statement', disabled: idx <= 0, onclick: () => { amexKey = keys[idx - 1]; renderAmex(); } }));
+  const diff = s.amexTotal != null ? r2(s.amexTotal - s.total) : null;
+  const totalIn = h('input', { type: 'text', inputmode: 'decimal', placeholder: 'Type the statement total', value: s.amexTotal != null ? s.amexTotal.toFixed(2) : '', 'aria-label': 'Amex statement total', style: 'max-width:200px' });
+  totalIn.addEventListener('change', async () => { const v = totalIn.value.trim() === '' ? null : parseAmount(totalIn.value); const rec = { ...(S.stmts.get(amexKey) || { id: amexKey }), amexTotal: v }; await persist('stmts', rec); renderAmex(); });
+  const noteIn = h('input', { type: 'text', placeholder: 'Note for this statement', value: s.note, 'aria-label': 'Statement note' });
+  noteIn.addEventListener('change', async () => { const rec = { ...(S.stmts.get(amexKey) || { id: amexKey }), note: noteIn.value }; await persist('stmts', rec); });
+  const lines = [...s.counted].sort((a, b) => (a.date < b.date ? 1 : -1));
+  box.append(...[
+    h('div', { class: 'card' }, nav, h('div', { class: 'small muted' }, `${rng.label} · ${s.src}`),
+      h('div', { class: 'kpis', style: 'margin:12px 0 0' },
+        [['me', S.settings.me, s.me], ['joint', 'Joint', s.joint], ['other', S.settings.other, s.other], ['', 'Total spent', s.spend]].map(([k, lab, v]) => h('div', { class: 'kpi' }, h('div', { class: 'lab' }, k ? h('span', { class: 'chip ' + k, style: 'margin:0', text: lab }) : lab), h('div', { class: 'val', text: money(v) })))),
+      s.early ? h('p', { class: 'small muted', style: 'margin:6px 0 0' }, `Paid early: ${money(s.early)} (${[s.eme && `${S.settings.me} ${money(s.eme)}`, s.eother && `${S.settings.other} ${money(s.eother)}`, s.ejoint && `joint ${money(s.ejoint)}`].filter(Boolean).join(', ')})`) : null),
+    h('div', { class: 'card' }, h('h3', { text: 'Who pays what' }),
+      h('div', { class: 'owes' }, h('div', {}, h('div', { class: 'who', text: `${S.settings.me} owes` }), h('div', { class: 'amt', text: money(s.meOwes) })), h('div', {}, h('div', { class: 'who', text: `${S.settings.other} owes` }), h('div', { class: 'amt', text: money(s.otherOwes) }))),
+      h('p', { class: 'tiny muted', style: 'margin:8px 0 0' }, 'Each person’s own spending plus half of joint, less anything they paid early.')),
+    h('div', { class: 'card' }, h('h3', { text: 'Check against Amex' }),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'small muted', text: 'Calculated total' }), h('div', { style: 'font-size:20px;font-variant-numeric:tabular-nums', text: money(s.total) })),
+        h('div', { class: 'grow' }, h('div', { class: 'small muted', text: 'Amex statement total' }), totalIn)),
+      h('p', { style: 'margin:10px 0 0' }, diff == null ? h('span', { class: 'muted', text: 'Waiting for the statement total.' }) : Math.abs(diff) < 0.005 ? h('span', { class: 'check-ok', text: '✓ Matches Amex' }) : h('span', { class: 'check-bad', text: `✗ Off by ${money(diff)}` }),
+        s.toCheck ? h('span', { class: 'chip check', text: `${s.toCheck} line${s.toCheck > 1 ? 's' : ''} to check` }) : null),
+      h('div', { style: 'margin-top:10px' }, noteIn),
+      h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn primary', type: 'button', text: 'Import Amex CSV', onclick: () => startImport(S.settings.amexAccount) }),
+        h('button', { class: 'btn', type: 'button', text: 'Log an Amex purchase', onclick: () => { window.__preAccount = S.settings.amexAccount; $('#add-form').dataset.ready = ''; go('add'); window.__preAccount = null; } }))),
+    s.notOn.length ? h('div', { class: 'card' }, h('h3', { class: 'warn', text: `Logged but not on this statement (${s.notOn.length})` }), h('p', { class: 'tiny muted', text: 'Not counted above. Open one to move it to the next statement or delete it.' }), h('div', { class: 'list' }, s.notOn.map((t) => txnRow(t)))) : null,
+    h('div', { class: 'card' }, h('h3', { text: `Lines on this statement (${lines.length + s.legLines.length})` }),
+      lines.length ? h('div', { class: 'list' }, lines.map((t) => txnRow(t))) : null,
+      s.legLines.length ? h('details', { class: 'box' }, h('summary', { class: 'small', text: `${s.legLines.length} amounts from your Amex tracker (no dates or descriptions)` }),
+        h('div', { class: 'scroll' }, h('table', { class: 't' }, h('thead', {}, h('tr', {}, h('th', { text: 'Who' }), h('th', { text: 'Note' }), h('th', { class: 'n', text: 'Amount' }))),
+          h('tbody', {}, s.legLines.map((l) => h('tr', {}, h('td', {}, h('span', { class: 'chip ' + l.who, style: 'margin:0', text: l.early ? `${nm(l.who)} paid early` : nm(l.who) })), h('td', { class: 'tiny muted', text: l.desc || '' }), h('td', { class: 'n', text: money(l.amount) }))))))) : null,
+      !lines.length && !s.legLines.length ? h('div', { class: 'empty', text: 'Nothing on this statement yet. Log purchases as you go, or import the Amex CSV when it arrives.' }) : null),
+    h('div', { class: 'card' }, h('h3', { text: 'All statements' }), h('div', { class: 'scroll' }, h('table', { class: 't' },
+      h('thead', {}, h('tr', {}, ['Statement', S.settings.me, 'Joint', S.settings.other, `${S.settings.me} owes`, `${S.settings.other} owes`, 'Total', 'Amex', ''].map((x, i) => h('th', { class: (i ? 'n' : '') + (i >= 1 && i <= 3 || i === 7 ? ' wideonly' : ''), text: x })))),
+      h('tbody', {}, keys.map((k) => { const x = statement(k); const ok = x.amexTotal != null && Math.abs(x.amexTotal - x.total) < 0.005;
+        return h('tr', { class: 'click' + (k === amexKey ? ' on' : ''), onclick: () => { amexKey = k; renderAmex(); window.scrollTo(0, 0); } }, h('td', { text: stmtName(k) }),
+          [x.me, x.joint, x.other, x.meOwes, x.otherOwes, x.total].map((v, i) => h('td', { class: 'n' + (i < 3 ? ' wideonly' : ''), text: money(v) })), h('td', { class: 'n wideonly', text: x.amexTotal != null ? money(x.amexTotal) : '' }),
+          h('td', { class: ok ? 'check-ok' : x.amexTotal != null ? 'check-bad' : 'muted', text: ok ? '✓' : x.amexTotal != null ? '✗' : '' })); })))))].filter(Boolean));
+}
+
+// ---------- Insights ----------
+const IS = { year: 'all', oneoffs: false };
+function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+function renderInsights() {
+  const base = live().filter(counts);
+  const years = [...new Set(base.map((t) => t.date.slice(0, 4)))].sort();
+  const ys = $('#i-year'); ys.replaceChildren(h('option', { value: 'all', text: 'All years' }), ...years.slice().reverse().map((y) => h('option', { value: y, text: y })));
+  ys.value = years.includes(IS.year) ? IS.year : 'all'; IS.year = ys.value;
+  ys.onchange = () => { IS.year = ys.value; renderInsights(); };
+  const oc = $('#i-oneoffs'); oc.checked = IS.oneoffs; oc.onchange = () => { IS.oneoffs = oc.checked; renderInsights(); };
+  const allY = base.filter((t) => IS.oneoffs || !isOneoff(t));
+  const rows = allY.filter((t) => IS.year === 'all' || t.date.startsWith(IS.year));
+  const sum = (arr, type) => arr.filter((t) => t.type === type).reduce((s, t) => s + share(t), 0);
+  const spend = sum(rows, 'expense'), inc = sum(rows, 'income'); const months = new Set(rows.map((t) => t.date.slice(0, 7))).size || 1;
+  const first = base.reduce((m, t) => (t.date < m ? t.date : m), '9999'), last = base.reduce((m, t) => (t.date > m ? t.date : m), '0000');
+  let change = null;
+  if (IS.year !== 'all') { const prev = allY.filter((t) => t.date.startsWith(String(+IS.year - 1))); const pm = new Set(prev.map((t) => t.date.slice(0, 7))).size; if (pm) { const pa = sum(prev, 'expense') / pm; if (pa > 0) change = ((spend / months - pa) / pa) * 100; } }
+  $('#i-lede').textContent = base.length ? `Records from ${fmtDate(first)} to ${fmtDate(last)}. In ${IS.year === 'all' ? 'all years' : IS.year} you spent ${money0(spend)} and earned ${money0(inc)}, a net of ${money0(inc - spend)}. Amounts are your share; transfers and card payments aren't counted.` : 'No transactions yet.';
+  const kpi = (lab, val, foot, cls) => h('div', { class: 'card kpi', style: 'margin:0' }, h('div', { class: 'lab', text: lab }), h('div', { class: 'val ' + (cls || ''), text: val }), h('div', { class: 'tiny muted', text: foot }));
+  $('#i-kpis').replaceChildren(kpi('Spending', money0(spend), 'Your share of expenses'), kpi('Income', money0(inc), 'Salary, rent, paybacks…'),
+    kpi('Net', money0(inc - spend), inc > 0 ? `Kept ${Math.round(((inc - spend) / inc) * 1000) / 10}% of income` : '', inc - spend >= 0 ? 'good' : 'bad'),
+    kpi('Average month', money0(spend / months), change == null ? `Over ${months} months` : `${change > 0 ? '+' : ''}${change.toFixed(1)}% vs ${+IS.year - 1}`, change == null ? '' : change > 0 ? 'bad' : 'good'));
+  const byYear = d3.rollups(allY, (v) => ({ income: d3.sum(v, (t) => (t.type === 'income' ? share(t) : 0)), spending: d3.sum(v, (t) => (t.type === 'expense' ? share(t) : 0)) }), (t) => t.date.slice(0, 4)).sort((a, b) => d3.ascending(a[0], b[0]));
+  drawYearChart($('#ch-year'), byYear);
+  const byMonth = d3.rollups(rows, (v) => ({ income: d3.sum(v, (t) => (t.type === 'income' ? share(t) : 0)), spending: d3.sum(v, (t) => (t.type === 'expense' ? share(t) : 0)) }), (t) => t.date.slice(0, 7)).sort((a, b) => d3.ascending(a[0], b[0]));
+  drawMonthChart($('#ch-month'), byMonth);
+  const sp = rows.filter((t) => t.type === 'expense'); const tot = d3.sum(sp, share) || 1;
+  drawBars($('#ch-cat'), d3.rollups(sp, (v) => ({ total: d3.sum(v, share), n: v.length }), (t) => t.category || 'Other').map(([k, v]) => ({ name: k, ...v, pct: (v.total / tot) * 100 })).sort((a, b) => b.total - a.total), cssVar('--c-spend'));
+  const pg = (d) => { const k = norm(d).replace(/\b1\s*\/\s*2\b|\/\s*2\b|\bjoint\b|\bhalf\b/g, ' ').replace(/\s+\d+(\.\d+)?$/, '').replace(/\s+/g, ' ').trim(); return k || norm(d); };
+  const groups = d3.rollups(sp, (v) => ({ total: d3.sum(v, share), n: v.length, name: d3.rollups(v, (w) => w.length, (t) => t.description).sort((a, b) => b[1] - a[1])[0][0] }), (t) => pg(t.description));
+  drawBars($('#ch-payee'), groups.map(([, v]) => v).sort((a, b) => b.total - a.total).slice(0, 12), cssVar('--c-3'));
+  const largest = sp.slice().sort((a, b) => share(b) - share(a)).slice(0, 15);
+  $('#t-largest').replaceChildren(h('thead', {}, h('tr', {}, ['Date', 'Description', 'Category', 'Account', 'Your share'].map((x, i) => h('th', { class: i === 4 ? 'n' : '', text: x })))),
+    h('tbody', {}, largest.map((t) => h('tr', { class: 'click', onclick: () => openEdit(t) }, h('td', { text: fmtDate(t.date) }), h('td', { text: t.description }), h('td', { text: t.category }), h('td', { text: t.account }), h('td', { class: 'n', text: money(share(t)) })))));
+  const byAcct = d3.rollups(rows, (v) => ({ s: d3.sum(v, (t) => (t.type === 'expense' ? share(t) : 0)), i: d3.sum(v, (t) => (t.type === 'income' ? share(t) : 0)), n: v.length }), (t) => t.account).sort((a, b) => b[1].s - a[1].s);
+  $('#t-accounts').replaceChildren(h('thead', {}, h('tr', {}, ['Account', 'Spending', 'Income', 'Transactions'].map((x, i) => h('th', { class: i ? 'n' : '', text: x })))),
+    h('tbody', {}, byAcct.map(([a, v]) => h('tr', {}, h('td', { text: a }), h('td', { class: 'n', text: money(v.s) }), h('td', { class: 'n', text: money(v.i) }), h('td', { class: 'n', text: v.n.toLocaleString() })))));
+}
+const fs = (v) => d3.format('$.2~s')(v).replace('G', 'B');
+function tipBox(el) { const t = h('div', { class: 'tip', hidden: true }); el.append(t); return t; }
+function tipFill(t, title, lines) { t.replaceChildren(h('div', { style: 'font-weight:600', text: title }), ...lines.map(([k, v]) => h('div', {}, h('span', { text: k + ' ' }), v))); }
+function drawYearChart(el, data) {
+  el.replaceChildren(); if (!data.length) { el.append(h('div', { class: 'empty', text: 'No data.' })); return; }
+  const W = Math.max(280, el.clientWidth || 600), H = 240, m = { t: 8, r: 6, b: 24, l: 48 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Income and spending by year');
+  const x = d3.scaleBand().domain(data.map((d) => d[0])).range([m.l, W - m.r]).padding(0.25);
+  const x2 = d3.scaleBand().domain(['income', 'spending']).range([0, x.bandwidth()]).padding(0.08);
+  const y = d3.scaleLinear().domain([0, d3.max(data, (d) => Math.max(d[1].income, d[1].spending)) || 1]).nice().range([H - m.b, m.t]);
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(fs)).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSizeOuter(0).tickValues(x.domain().filter((d, i, a) => a.length * 34 < W || i % 2 === 0)));
+  const cI = cssVar('--c-income'), cS = cssVar('--c-spend'); const tip = tipBox(el);
+  const g = svg.append('g').selectAll('g').data(data).join('g').attr('transform', (d) => `translate(${x(d[0])},0)`).style('cursor', 'pointer').style('opacity', (d) => (IS.year === 'all' || IS.year === d[0] ? 1 : 0.35));
+  g.selectAll('rect').data((d) => [['income', d[1].income], ['spending', d[1].spending]]).join('rect').attr('x', (k) => x2(k[0])).attr('width', x2.bandwidth()).attr('y', (k) => y(Math.max(0, k[1]))).attr('height', (k) => Math.abs(y(0) - y(k[1]))).attr('rx', 2).attr('fill', (k) => (k[0] === 'income' ? cI : cS));
+  g.append('rect').attr('width', x.bandwidth()).attr('y', m.t).attr('height', H - m.b - m.t).attr('fill', 'transparent')
+    .on('pointerenter pointermove', (ev, d) => { tipFill(tip, d[0], [['Income', money0(d[1].income)], ['Spending', money0(d[1].spending)], ['Net', money0(d[1].income - d[1].spending)]]); tip.hidden = false; const [px] = d3.pointer(ev, el); tip.style.left = Math.min(Math.max(0, px + 10), el.clientWidth - tip.offsetWidth) + 'px'; tip.style.top = '0px'; })
+    .on('pointerleave', () => { tip.hidden = true; })
+    .on('click', (ev, d) => { IS.year = IS.year === d[0] ? 'all' : d[0]; renderInsights(); });
+}
+function drawMonthChart(el, data) {
+  el.replaceChildren(); if (!data.length) { el.append(h('div', { class: 'empty', text: 'No data.' })); return; }
+  const rows = data.map(([k, v]) => ({ t: d3.utcParse('%Y-%m')(k), k, ...v }));
+  const W = Math.max(280, el.clientWidth || 600), H = 240, m = { t: 8, r: 10, b: 24, l: 48 };
+  const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Income and spending by month');
+  const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.l, W - m.r]);
+  if (rows.length === 1) x.domain([d3.utcMonth.offset(rows[0].t, -1), d3.utcMonth.offset(rows[0].t, 1)]);
+  const y = d3.scaleLinear().domain([Math.min(0, d3.min(rows, (r) => Math.min(r.income, r.spending))), d3.max(rows, (r) => Math.max(r.income, r.spending)) || 1]).nice().range([H - m.b, m.t]);
+  const short = rows.length <= 14;
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickSize(-(W - m.l - m.r)).tickFormat(fs)).call((g) => g.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(short ? Math.min(rows.length, Math.floor(W / 55)) : Math.max(2, Math.floor(W / 90))).tickFormat(d3.utcFormat(short ? '%b' : '%Y')).tickSizeOuter(0));
+  [['income', cssVar('--c-income')], ['spending', cssVar('--c-spend')]].forEach(([k, c]) => {
+    svg.append('path').datum(rows).attr('fill', 'none').attr('stroke', c).attr('stroke-width', 1.75).attr('d', d3.line().x((r) => x(r.t)).y((r) => y(r[k])));
+    if (short) svg.append('g').selectAll('circle').data(rows).join('circle').attr('r', 3).attr('cx', (r) => x(r.t)).attr('cy', (r) => y(r[k])).attr('fill', c);
+  });
+  const tip = tipBox(el); const guide = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).attr('stroke', cssVar('--muted')).attr('opacity', 0);
+  svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b).attr('fill', 'transparent')
+    .on('pointerenter pointermove', (ev) => { const [px] = d3.pointer(ev); const r = rows[d3.minIndex(rows, (q) => Math.abs(x(q.t) - px))]; guide.attr('x1', x(r.t)).attr('x2', x(r.t)).attr('opacity', 0.6);
+      tipFill(tip, d3.utcFormat('%b %Y')(r.t), [['Income', money0(r.income)], ['Spending', money0(r.spending)], ['Net', money0(r.income - r.spending)]]); tip.hidden = false;
+      const bx = (x(r.t) / W) * el.clientWidth; tip.style.left = Math.min(Math.max(0, bx + 10), el.clientWidth - tip.offsetWidth) + 'px'; tip.style.top = '0px'; })
+    .on('pointerleave', () => { tip.hidden = true; guide.attr('opacity', 0); });
+}
+function drawBars(el, data, color) {
+  el.replaceChildren(); if (!data.length) { el.append(h('div', { class: 'empty', text: 'No spending in this period.' })); return; }
+  const max = d3.max(data, (d) => d.total) || 1;
+  for (const d of data) el.append(h('div', { class: 'barrow', title: `${d.n} transactions` }, h('div', { class: 'nm', text: d.name }), h('div', { class: 'tr' }, h('div', { class: 'fl', style: `width:${Math.max(0, (d.total / max) * 100)}%;background:${color}` })),
+    h('div', { class: 'v' }, money0(d.total), d.pct != null ? h('span', { text: Math.round(d.pct * 10) / 10 + '%' }) : h('span', { text: `${d.n}×` }))));
+}
+
+// ---------- More / settings ----------
+function renderMore() {
+  const box = $('#more-body'); box.replaceChildren();
+  const st = S.settings;
+  // data file
+  const fileCard = h('div', { class: 'card' }, h('h2', { text: 'Your data file' }),
+    h('p', { class: 'small muted' }, 'This app keeps everything on this device. Your data file is the copy you carry between devices and your backup. Keep it somewhere synced, like OneDrive or iCloud Drive.'),
+    h('p', { class: 'small' }, S.handle && S.handleOk ? `Linked to “${S.handle.name}”. Changes save to it automatically.` : S.handle ? `Linked to “${S.handle.name}”, but this browser needs your OK to use it again.` : S.dirty ? `${S.dirty} change${S.dirty === 1 ? '' : 's'} since you last saved the file.` : `Last saved ${ago(S.lastSaved)}.`),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Save data file', onclick: async () => { if (S.handle && (await checkHandle(true))) { await writeLinked(); toast('Saved to your linked file.'); } else { const r = await saveToDevice(); if (r !== 'cancelled') toast(r === 'shared' ? 'Saved. Replace your old file when asked.' : 'Downloaded. Move it into your synced folder, replacing the old one.'); } renderMore(); } }),
+      h('button', { class: 'btn', type: 'button', text: 'Open data file (merge)', onclick: async () => { try { const r = await openDataFile(); if (r) toast(`Merged: ${r.added} new, ${r.updated} updated.`); render(); } catch (e) { toast(e.message); } } }),
+      canLink() ? h('button', { class: 'btn', type: 'button', text: S.handle ? 'Reconnect / change linked file' : 'Link a file (auto-save)', onclick: async () => { try { if (S.handle && !S.handleOk && (await checkHandle(true))) { const r = await pullLinked(); toast(r ? `Reconnected. ${r.added} new, ${r.updated} updated from the file.` : 'Reconnected.'); scheduleAutosave(); } else { const r = await openAndLink(); toast(`Linked. ${r.added} new, ${r.updated} updated from the file.`); } } catch (e) { if (e.name !== 'AbortError') toast(e.message); } render(); } }) : null),
+    h('p', { class: 'tiny muted', style: 'margin-top:10px' }, 'Opening a file merges it with what’s here: nothing is lost, and the newest version of each entry wins. Do it before you start on a device you haven’t used for a while, and save afterwards.'));
+  // import
+  const impCard = h('div', { class: 'card' }, h('h2', { text: 'Bring in transactions' }),
+    h('div', { class: 'row' }, h('button', { class: 'btn', type: 'button', text: 'Import a bank or Amex CSV', onclick: () => startImport() }), h('button', { class: 'btn', type: 'button', text: 'Add a Mobills export', onclick: startMobillsImport })),
+    h('p', { class: 'tiny muted', style: 'margin-top:8px' }, 'CSV lines that match something you already entered (same account and amount, within ' + (st.matchDays ?? 3) + ' days) are linked to it instead of added twice. Importing the same file again skips lines already in.'));
+  // names
+  const meIn = h('input', { type: 'text', value: st.me }), otIn = h('input', { type: 'text', value: st.other });
+  const nameCard = h('div', { class: 'card' }, h('h2', { text: 'Names' }), h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'You' }), meIn), h('label', { class: 'f' }, h('span', { text: 'Your partner' }), otIn)),
+    h('button', { class: 'btn small', type: 'button', text: 'Save names', onclick: async () => { st.me = meIn.value.trim() || 'Me'; st.other = otIn.value.trim() || 'Partner'; await saveSettings(); toast('Saved'); render(); } }));
+  // accounts
+  const accRows = accounts().map((a, i) => h('div', { class: 'setrow acc' }, h('div', { class: 'full', style: 'font-weight:600' }, a.name), h('select', { 'aria-label': 'Kind of account', onchange: async (e) => { a.kind = e.target.value; await saveSettings(); } }, [['bank', 'Bank account'], ['credit_card', 'Credit card'], ['cash', 'Cash'], ['gift_card', 'Gift card']].map(([v, l]) => h('option', { value: v, text: l, selected: a.kind === v }))),
+    h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: a.active !== false, onchange: async (e) => { a.active = e.target.checked; await saveSettings(); } }), ' In use'),
+    h('div', {}, h('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: async () => { const n = prompt('New name for ' + a.name, a.name); if (!n || n === a.name) return; if (acct(n)) return toast('That name is taken.'); const old = a.name; a.name = n.trim(); if (st.amexAccount === old) st.amexAccount = a.name; const ch = live().filter((t) => t.account === old).map((t) => ({ ...t, account: a.name })); await persist('txns', ch); await saveSettings(); render(); } }))));
+  const newAcc = h('input', { type: 'text', placeholder: 'New account name' });
+  const amexSel = h('select', { onchange: async (e) => { st.amexAccount = e.target.value; await saveSettings(); toast('Saved'); } }, h('option', { value: '', text: '(none)' }), accounts().map((a) => h('option', { value: a.name, text: a.name, selected: st.amexAccount === a.name })));
+  const accCard = h('div', { class: 'card' }, h('h2', { text: 'Accounts' }), h('div', {}, accRows),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, newAcc), h('button', { class: 'btn', type: 'button', text: 'Add account', onclick: async () => { const n = newAcc.value.trim(); if (!n || acct(n)) return; st.accounts.push({ name: n, kind: /amex|card|visa|master/i.test(n) ? 'credit_card' : 'bank', active: true }); await saveSettings(); render(); } })),
+    h('label', { class: 'f', style: 'margin-top:12px' }, h('span', { text: 'Shared card that uses statements and the split' }), amexSel),
+    h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Statements start on day' }), h('input', { type: 'number', min: 1, max: 28, value: st.stmtDay, onchange: async (e) => { st.stmtDay = Math.min(28, Math.max(1, +e.target.value || 2)); await saveSettings(); } })),
+      h('label', { class: 'f' }, h('span', { text: 'Match CSV lines within (days)' }), h('input', { type: 'number', min: 0, max: 10, value: st.matchDays, onchange: async (e) => { st.matchDays = Math.min(10, Math.max(0, +e.target.value || 0)); await saveSettings(); } }))));
+  // categories
+  const catIn = h('input', { type: 'text', placeholder: 'New category' });
+  const catCard = h('div', { class: 'card' }, h('h2', { text: 'Categories' }),
+    h('div', { class: 'row' }, (st.categories || []).map((c) => h('span', { class: 'chip', style: 'font-size:13px;padding:4px 10px;cursor:pointer', title: 'Tap to rename or remove', role: 'button', tabindex: 0, text: c, onclick: async () => {
+      const n = prompt(`Rename “${c}” (this also changes past entries). Leave empty to remove it from the list.`, c); if (n === null || n === c) return;
+      if (n.trim() === '') { st.categories = st.categories.filter((x) => x !== c); await saveSettings(); return render(); }
+      st.categories = [...new Set(st.categories.map((x) => (x === c ? n.trim() : x)))]; const ch = live().filter((t) => t.category === c).map((t) => ({ ...t, category: n.trim() })); if (ch.length) await persist('txns', ch); await saveSettings(); guessIndex = null; render(); } }))),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, catIn), h('button', { class: 'btn', type: 'button', text: 'Add', onclick: async () => { const n = catIn.value.trim(); if (!n) return; st.categories = [...new Set([...(st.categories || []), n])]; await saveSettings(); render(); } })));
+  // rules
+  const rules = [...S.rules.values()].filter((r) => !r.deleted).sort((a, b) => a.key.localeCompare(b.key));
+  const ruleRow = (r) => { const key = h('input', { type: 'text', value: r.key, 'aria-label': 'Description contains' });
+    const who = h('select', { 'aria-label': 'Who' }, [['me', st.me], ['joint', 'Joint'], ['other', st.other], ['skip', 'Skip (not spending)']].map(([v, l]) => h('option', { value: v, text: l, selected: r.who === v })));
+    const cat = h('select', { 'aria-label': 'Category' }, h('option', { value: '', text: '(guess)' }), [...new Set([r.category, ...categoriesByUse()])].filter(Boolean).map((c) => h('option', { value: c, text: c, selected: r.category === c })));
+    const sc = h('select', { 'aria-label': 'Applies to' }, h('option', { value: '', text: 'All accounts' }), accounts().map((a) => h('option', { value: a.name, text: a.name, selected: r.account === a.name })));
+    const saveR = async () => { await persist('rules', { ...r, key: key.value.trim(), who: who.value, category: cat.value, account: sc.value }); toast('Rule saved'); };
+    [key, who, cat, sc].forEach((x) => x.addEventListener('change', saveR));
+    return h('div', { class: 'setrow rule' }, h('div', { class: 'full' }, key), who, cat, sc, h('button', { class: 'btn small danger', type: 'button', text: 'Delete', onclick: async () => { await persist('rules', { ...r, deleted: true }); renderMore(); } })); };
+  const ruleCard = h('div', { class: 'card' }, h('h2', { text: 'Merchant rules' }), h('p', { class: 'small muted', text: 'When an imported line’s description contains the words, it’s sorted this way (unless it matches something you entered). Lower in the list wins if two match.' }),
+    h('div', {}, rules.map(ruleRow)),
+    h('button', { class: 'btn small', type: 'button', style: 'margin-top:10px', text: 'Add a rule', onclick: async () => { await persist('rules', { id: uid(), key: 'NEW MERCHANT', who: 'joint', category: '', account: st.amexAccount || '' }); renderMore(); } }));
+  // about
+  const aboutCard = h('div', { class: 'card' }, h('h2', { text: 'This app' }),
+    h('p', { class: 'small muted' }, `Version ${APP_VERSION}. ${S.txns.size.toLocaleString()} entries, ${S.legacy.size} statements from your Amex tracker, ${rules.length} rules. Nothing is sent anywhere: there is no account, no server and no tracking.`),
+    h('div', { class: 'row' }, h('button', { class: 'btn small', type: 'button', text: 'Download everything as CSV', onclick: () => downloadCSV(live().sort((a, b) => (a.date < b.date ? -1 : 1)), 'All expenses ' + todayStr() + '.csv') }),
+      h('button', { class: 'btn small danger', type: 'button', text: 'Erase this device', onclick: async () => { if (!confirm('Erase all data on this device? Your data file is not touched. Save it first if you have changes.')) return; for (const c of [...COLLS, 'meta', 'kv']) await DB.clear(c); location.reload(); } })));
+  box.append(fileCard, impCard, accCard, ruleCard, catCard, nameCard, aboutCard);
+}
+
+// ---------- start ----------
+async function welcomeOpen(link) {
+  const msg = $('#w-msg');
+  try {
+    let r;
+    if (link) r = await openAndLink(); else { r = await openDataFile(); if (!r) return; await markSaved(); }
+    msg.textContent = `Loaded ${r.added.toLocaleString()} records.`; await DB.set('started', true); go('add');
+  } catch (e) { if (e.name !== 'AbortError') msg.textContent = e.message; }
+}
+async function start() {
+  await DB.open(); await loadState();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  $$('#tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
+  $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
+  $('#syncpill').addEventListener('click', () => go('more'));
+  ['#q', '#f-month', '#f-account', '#f-cat', '#f-who', '#f-check'].forEach((s) => $(s).addEventListener(s === '#q' ? 'input' : 'change', () => { actLimit = 150; renderActivity(); }));
+  $('#act-more').addEventListener('click', () => { actLimit += 300; renderActivity(); });
+  $('#act-import').addEventListener('click', () => startImport());
+  $('#w-open').addEventListener('click', () => welcomeOpen(false));
+  $('#w-link').addEventListener('click', () => welcomeOpen(true));
+  $('#w-link').classList.toggle('hidden', !canLink());
+  $('#w-fresh').addEventListener('click', async () => { await DB.set('started', true); go('more'); });
+  let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (VIEW === 'insights') renderInsights(); }, 150); });
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && S.handle && S.handleOk) { try { const r = await pullLinked(); if (r && (r.added || r.updated)) { toast(`Updated from your file: ${r.added} new, ${r.updated} changed.`); render(); } } catch (e) { console.warn(e); } } });
+  const started = (await DB.get('started')) || S.txns.size > 0;
+  if (S.handle) { await checkHandle(false); if (S.handleOk) { try { await pullLinked(); } catch (e) { console.warn(e); } } }
+  go(started ? 'add' : 'welcome');
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+start().catch((e) => { document.body.prepend(h('div', { class: 'banner', text: 'The app couldn’t start: ' + e.message })); console.error(e); });
+</script>
+</body>
+</html>
