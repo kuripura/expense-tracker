@@ -240,7 +240,7 @@
    Expenses — a private, offline expense tracker.
    All data lives in this browser (IndexedDB). A data file moves it between devices.
    ============================================================ */
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const FILE_FORMAT = 'expenses-app-data';
 
 // ---------- small helpers ----------
@@ -425,6 +425,14 @@ async function mergePayload(p) {
   }
   if (p.settings && (p.settings.updated || 0) > (S.settings.updated || 0)) { S.settings = Object.assign(defaultSettings(), p.settings); await DB.putMany('meta', [S.settings]); stats.updated++; }
   guessIndex = null;
+  // records here that the file lacks, or has an older copy of: the file needs re-saving to include them
+  let ahead = 0;
+  for (const c of COLLS) {
+    const inc = new Map((p[c] || []).filter((r) => r && r.id).map((r) => [r.id, r.updated || 0]));
+    for (const [id, r] of S[c]) { const u = inc.get(id); if (u === undefined || (r.updated || 0) > u) ahead++; }
+  }
+  if ((S.settings.updated || 0) > ((p.settings && p.settings.updated) || 0)) ahead++;
+  stats.ahead = ahead;
   return stats;
 }
 const fileText = () => JSON.stringify(payload());
@@ -446,7 +454,7 @@ async function checkHandle(ask) {
   if (p !== 'granted' && ask) p = await S.handle.requestPermission({ mode: 'readwrite' });
   S.handleOk = p === 'granted'; return S.handleOk;
 }
-async function pullLinked() { if (!S.handleOk) return null; const f = await S.handle.getFile(); if (!f.size) return null; const st = await mergePayload(JSON.parse(await f.text())); return st; }
+async function pullLinked() { if (!S.handleOk) return null; const f = await S.handle.getFile(); if (!f.size) return null; const st = await mergePayload(JSON.parse(await f.text())); if (st.ahead) scheduleAutosave(); return st; }
 function scheduleAutosave() { if (!S.handle || !S.handleOk) return; clearTimeout(autosaveTimer); autosaveTimer = setTimeout(() => writeLinked().catch((e) => { S.handleOk = false; renderSyncPill(); console.warn(e); }), 1200); }
 async function saveToDevice() {
   const name = 'My expenses data.json';
@@ -460,7 +468,10 @@ async function saveToDevice() {
 function pickFile(input) { return new Promise((res) => { input.value = ''; input.onchange = () => res([...input.files]); input.click(); }); }
 async function openDataFile() {
   const [f] = await pickFile($('#file-json')); if (!f) return null;
-  const st = await mergePayload(JSON.parse(await f.text())); await DB.set('dirty', S.dirty); return st;
+  const st = await mergePayload(JSON.parse(await f.text()));
+  if (S.handle && S.handleOk) { if (st.added || st.updated || st.ahead) scheduleAutosave(); }
+  else if (st.ahead) S.dirty = Math.max(S.dirty, st.ahead);
+  await DB.set('dirty', S.dirty); renderSyncPill(); return st;
 }
 function renderSyncPill() {
   const p = $('#syncpill'); const dot = $('#moredot');
@@ -1011,10 +1022,11 @@ function renderMore() {
   // data file
   const fileCard = h('div', { class: 'card' }, h('h2', { text: 'Your data file' }),
     h('p', { class: 'small muted' }, 'This app keeps everything on this device. Your data file is the copy you carry between devices and your backup. Keep it somewhere synced, like OneDrive or iCloud Drive.'),
+    S.handle ? null : h('p', { class: 'small muted' }, 'On a phone: tap Get latest from file when you open the app, and Save data file (replacing the old file) when you’re done.'),
     h('p', { class: 'small' }, S.handle && S.handleOk ? `Linked to “${S.handle.name}”. Changes save to it automatically.` : S.handle ? `Linked to “${S.handle.name}”, but this browser needs your OK to use it again.` : S.dirty ? `${S.dirty} change${S.dirty === 1 ? '' : 's'} since you last saved the file.` : `Last saved ${ago(S.lastSaved)}.`),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'button', text: 'Save data file', onclick: async () => { if (S.handle && (await checkHandle(true))) { await writeLinked(); toast('Saved to your linked file.'); } else { const r = await saveToDevice(); if (r !== 'cancelled') toast(r === 'shared' ? 'Saved. Replace your old file when asked.' : 'Downloaded. Move it into your synced folder, replacing the old one.'); } renderMore(); } }),
-      h('button', { class: 'btn', type: 'button', text: 'Open data file (merge)', onclick: async () => { try { const r = await openDataFile(); if (r) toast(`Merged: ${r.added} new, ${r.updated} updated.`); render(); } catch (e) { toast(e.message); } } }),
+      h('button', { class: 'btn', type: 'button', text: 'Get latest from file', onclick: async () => { try { const r = await openDataFile(); if (r) toast(`From your file: ${r.added} new, ${r.updated} updated.` + (r.ahead && !(S.handle && S.handleOk) ? ' Save data file to add this device\'s changes to it.' : '')); render(); } catch (e) { toast(e.message); } } }),
       canLink() ? h('button', { class: 'btn', type: 'button', text: S.handle ? 'Reconnect / change linked file' : 'Link a file (auto-save)', onclick: async () => { try { if (S.handle && !S.handleOk && (await checkHandle(true))) { const r = await pullLinked(); toast(r ? `Reconnected. ${r.added} new, ${r.updated} updated from the file.` : 'Reconnected.'); scheduleAutosave(); } else { const r = await openAndLink(); toast(`Linked. ${r.added} new, ${r.updated} updated from the file.`); } } catch (e) { if (e.name !== 'AbortError') toast(e.message); } render(); } }) : null),
     h('p', { class: 'tiny muted', style: 'margin-top:10px' }, 'Opening a file merges it with what’s here: nothing is lost, and the newest version of each entry wins. Do it before you start on a device you haven’t used for a while, and save afterwards.'));
   // import
