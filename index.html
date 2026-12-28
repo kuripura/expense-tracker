@@ -132,7 +132,7 @@
   .setrow:last-child { border-bottom: 0; }
   .setrow .full { grid-column: 1 / -1; }
   .setrow select, .setrow input[type=text] { min-height: 36px; padding: 5px 8px; }
-  @media (min-width: 800px) { .setrow.rule { grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; } .setrow.rule .full { grid-column: auto; } .setrow.acc { grid-template-columns: 2fr 1.2fr 1fr auto; } .setrow.acc .full { grid-column: auto; } }
+  @media (min-width: 800px) { .setrow.rule { grid-template-columns: 2fr 1fr 1.3fr 1.3fr auto; } .setrow.rule .full { grid-column: auto; } .setrow.acc { grid-template-columns: 2fr 1.2fr auto auto auto; } .setrow.acc .full { grid-column: auto; } }
   @media print { nav.tabs, header.top .syncpill, .btn, .stmtnav select { display: none !important; } }
 </style>
 </head>
@@ -141,6 +141,7 @@
   <nav class="tabs" id="tabs">
     <button data-view="add" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Add</button>
     <button data-view="activity" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Activity</button>
+    <button data-view="accounts" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 8l13-4v4"/><circle cx="16.5" cy="14" r="1.3"/></svg>Accounts</button>
     <button data-view="amex" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>Amex</button>
     <button data-view="insights" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Insights</button>
     <button data-view="more" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>More<span class="dot hidden" id="moredot"></span></button>
@@ -197,6 +198,10 @@
     </div>
   </section>
 
+  <section class="view" id="view-accounts">
+    <div id="acct-body"></div>
+  </section>
+
   <section class="view" id="view-amex">
     <div id="amex-body"></div>
   </section>
@@ -240,8 +245,9 @@
    Expenses — a private, offline expense tracker.
    All data lives in this browser (IndexedDB). A data file moves it between devices.
    ============================================================ */
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 const FILE_FORMAT = 'expenses-app-data';
+const UPDATE_FORMAT = 'expenses-app-update';
 
 // ---------- small helpers ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -333,6 +339,101 @@ function dirOf(t) { if (t.type === 'income' || t.type === 'payment') return 'in'
 const accounts = () => S.settings.accounts || [];
 const acct = (name) => accounts().find((a) => a.name === name);
 const activeAccounts = () => accounts().filter((a) => a.active !== false).map((a) => a.name);
+const touchAcc = (a) => { a.updated = Date.now(); return a; };
+const accNames = (a) => [a.name, ...(a.aliases || [])];
+function canonIn(list, name) { if (!name || list.some((a) => a.name === name)) return name; const a = list.find((x) => (x.aliases || []).includes(name)); return a ? a.name : name; }
+const canonAccount = (name) => canonIn(accounts(), name);
+// how much of an entry is mine, for accounts where I only track my share (joint accounts)
+function mineFrac(t) { switch (t.who) { case 'joint': return 0.5; case 'other': return 0; case 'split': return t.amount ? (Number(t.mine) || 0) / t.amount : 0; default: return 1; } }
+// money in (+) or out (-) of an account for one entry
+function flowFor(t, name) {
+  if (t.deleted) return 0;
+  const a = acct(name); const mine = (x) => (a && a.joint ? x * mineFrac(t) : x);
+  if (t.type === 'transfer') {
+    const amt = Math.abs(t.amount);
+    if (t.to) return (t.to === name ? amt : 0) - (t.account === name ? amt : 0);
+    return t.account === name ? (dirOf(t) === 'in' ? amt : -amt) : 0;
+  }
+  if (t.type === 'payment') return t.from === name ? -mine(Math.abs(t.amount)) : 0;
+  if (t.account !== name) return 0;
+  if (t.type === 'expense') return -mine(t.amount);
+  if (t.type === 'income') return mine(t.amount);
+  return 0;
+}
+// balance = the amount set "as at" a moment, moved by every entry dated after it (or added later that same day)
+function balanceOf(a) {
+  const b = a && a.balance; if (!b || b.amount == null || b.amount === '') return null;
+  let v = Number(b.amount), n = 0;
+  for (const t of S.txns.values()) {
+    if (t.deleted || (t.account !== a.name && t.to !== a.name && t.from !== a.name)) continue;
+    if (!(t.date > b.asOf || (t.date === b.asOf && (t.created || t.updated || 0) > (b.at || 0)))) continue;
+    const f = flowFor(t, a.name); if (f) { v += f; n++; }
+  }
+  return { value: r2(v), since: b.asOf, n };
+}
+// rename an account everywhere; the old name is kept so files that still use it (old devices, Mobills exports) land here
+async function renameAccount(oldName, newName) {
+  newName = String(newName || '').trim(); const st = S.settings; const a = acct(oldName);
+  if (!a || !newName || newName === oldName) return 0;
+  const target = acct(newName);
+  if (target) { target.aliases = [...new Set([...(target.aliases || []), ...accNames(a)])].filter((n) => n !== newName).sort(); touchAcc(target); st.accounts = st.accounts.filter((x) => x !== a); }
+  else { a.aliases = [...new Set([...(a.aliases || []), oldName])].filter((n) => n !== newName).sort(); a.name = newName; touchAcc(a); }
+  for (const o of st.accounts) if (o.name !== newName && (o.aliases || []).includes(newName)) { o.aliases = o.aliases.filter((n) => n !== newName); touchAcc(o); }
+  if (st.amexAccount === oldName) st.amexAccount = newName;
+  if (st.csvMaps && st.csvMaps[oldName]) { if (!st.csvMaps[newName]) st.csvMaps[newName] = st.csvMaps[oldName]; delete st.csvMaps[oldName]; }
+  const ch = [];
+  for (const t of S.txns.values()) { if (t.account !== oldName && t.to !== oldName && t.from !== oldName) continue; const n = { ...t }; for (const k of ['account', 'to', 'from']) if (n[k] === oldName) n[k] = newName; ch.push(n); }
+  if (ch.length) await persist('txns', ch);
+  const rch = [...S.rules.values()].filter((r) => r.account === oldName).map((r) => ({ ...r, account: newName }));
+  if (rch.length) await persist('rules', rch);
+  await saveSettings(); guessIndex = null; return ch.length;
+}
+// combine two account lists: matched by name or old name, the most recently changed version wins, old names add up, the latest balance wins
+function mergeAccountLists(first, second) {
+  const out = first.map((a) => ({ ...a }));
+  for (const b of second) {
+    const m = out.find((o) => accNames(o).some((n) => accNames(b).includes(n)));
+    if (!m) { out.push({ ...b }); continue; }
+    const newer = { ...((b.updated || 0) > (m.updated || 0) ? b : m) };
+    const names = new Set([...accNames(m), ...accNames(b)]);
+    const bal = [m.balance, b.balance].filter(Boolean).sort((x, y) => (y.at || 0) - (x.at || 0))[0];
+    Object.keys(m).forEach((k) => delete m[k]); Object.assign(m, newer);
+    names.delete(m.name); if (names.size) m.aliases = [...names].sort(); else delete m.aliases;
+    if (bal) m.balance = bal; else delete m.balance;
+  }
+  return out.filter((a) => !out.some((o) => o !== a && (o.aliases || []).includes(a.name)));
+}
+function stable(x) { return JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().reduce((o, kk) => ((o[kk] = v[kk]), o), {}) : v)); }
+async function mergeSettingsIn(inc) {
+  const loc = S.settings; const incS = Object.assign(defaultSettings(), inc);
+  const incNewer = (inc.updated || 0) > (loc.updated || 0);
+  const top = incNewer ? { ...incS } : { ...loc };
+  top.accounts = incNewer ? mergeAccountLists(incS.accounts || [], loc.accounts || []) : mergeAccountLists(loc.accounts || [], incS.accounts || []);
+  top.amexAccount = canonIn(top.accounts, top.amexAccount);
+  if (top.csvMaps) { const m = {}; for (const [k, v] of Object.entries(top.csvMaps)) { const c = canonIn(top.accounts, k); if (!m[c]) m[c] = v; } top.csvMaps = m; }
+  const body = (x) => { const { updated, ...r } = x; return stable(r); };
+  if (body(top) === body(loc)) return 0;
+  const f = document.getElementById('add-form'); if (f) f.dataset.ready = '';
+  if (body(top) !== body(incS)) { await persist('meta', top); return 1; } // this device knows something the file doesn't: pass it on
+  S.settings = top; await DB.putMany('meta', [top]); return 1;
+}
+// a small file of account changes (renames, balances) made for this person, applied with the same code the screens use
+async function applyUpdateFile(p) {
+  const done = [];
+  for (const o of p.ops || []) {
+    if (o.op === 'rename') { if (acct(o.from)) { const n = await renameAccount(o.from, o.to); done.push(`Renamed ${o.from} to ${o.to} (${n.toLocaleString()} entries)`); } }
+    else if (o.op === 'account') {
+      let a = acct(canonAccount(o.name));
+      if (!a) { a = { name: o.name, kind: 'bank', active: true }; S.settings.accounts.push(a); done.push(`Added ${o.name}`); }
+      const before = stable(a); Object.assign(a, o.set || {}); if (stable(a) !== before) { touchAcc(a); done.push(`Updated ${a.name}`); }
+    } else if (o.op === 'balance') {
+      const a = acct(canonAccount(o.name)); if (!a || (a.balance && (a.balance.at || 0) >= (o.at || 0))) continue;
+      a.balance = { amount: r2(Number(o.amount)), asOf: o.asOf, at: o.at }; touchAcc(a); done.push(`Set ${a.name} to ${money(o.amount)}`);
+    }
+  }
+  if (done.length) await saveSettings();
+  return done;
+}
 function categoriesByUse() {
   const c = new Map(); for (const t of S.txns.values()) if (!t.deleted && t.category) c.set(t.category, (c.get(t.category) || 0) + 1);
   const listed = new Set(S.settings.categories || []);
@@ -423,7 +524,11 @@ async function mergePayload(p) {
     for (const r of incoming) { if (!r || !r.id) continue; const cur = S[c].get(r.id); if (!cur) { stats.added++; changes.push(r); } else if ((r.updated || 0) > (cur.updated || 0)) { stats.updated++; changes.push(r); } }
     if (changes.length) { changes.forEach((r) => S[c].set(r.id, r)); await DB.putMany(c, changes); }
   }
-  if (p.settings && (p.settings.updated || 0) > (S.settings.updated || 0)) { S.settings = Object.assign(defaultSettings(), p.settings); await DB.putMany('meta', [S.settings]); stats.updated++; }
+  if (p.settings) stats.updated += await mergeSettingsIn(p.settings);
+  // entries saved under an account's old name (on a device that hadn't caught up yet) move to its current name
+  const fix = [];
+  for (const t of S.txns.values()) { let n = null; for (const k of ['account', 'to', 'from']) { if (!t[k]) continue; const c = canonAccount(t[k]); if (c !== t[k]) { n = n || { ...t }; n[k] = c; } } if (n) fix.push(n); }
+  if (fix.length) await persist('txns', fix);
   guessIndex = null;
   // records here that the file lacks, or has an older copy of: the file needs re-saving to include them
   let ahead = 0;
@@ -447,7 +552,27 @@ async function openAndLink() {
   const p = JSON.parse(await (await hnd.getFile()).text()); const st = await mergePayload(p);
   S.handle = hnd; S.handleOk = true; await DB.set('handle', hnd); await writeLinked(); return st;
 }
-async function writeLinked() { if (!S.handle) return; const w = await S.handle.createWritable(); await w.write(fileText()); await w.close(); await markSaved(); }
+async function writeLinked() {
+  if (!S.handle) return;
+  // first bring in anything another device saved to the file, so this save never leaves it out
+  try { const f = await S.handle.getFile(); if (f.size) { const st = await mergePayload(JSON.parse(await f.text())); const n = st.added + st.updated; if (n) { toast(`Brought in ${n} change${n === 1 ? '' : 's'} from your file.`); if (VIEW !== 'add' && !document.querySelector('.sheet')) render(); } } } catch (e) { console.warn('Could not read the file before saving', e); }
+  const w = await S.handle.createWritable(); await w.write(fileText()); await w.close(); await markSaved();
+}
+async function getLatest() {
+  if (S.handle && canLink()) {
+    if (!(await checkHandle(true))) { toast('Your browser needs your OK to use the linked file. Tap Reconnect / change linked file.'); renderSyncPill(); return null; }
+    const st = await pullLinked(); if (S.dirty || !st) scheduleAutosave(); renderSyncPill();
+    return st ? { ...st, linked: true } : { added: 0, updated: 0, ahead: 0, linked: true };
+  }
+  return openDataFile();
+}
+async function afterOpen(r) {
+  if (!r) return;
+  if (r.applied) { toast(r.applied.length ? `Setup applied: ${r.applied.length} change${r.applied.length === 1 ? '' : 's'}.` : 'That setup is already in place.'); go('accounts'); return; }
+  if (r.linked) toast(`Up to date with your file: ${r.added} new, ${r.updated} updated.`);
+  else toast(`From your file: ${r.added} new, ${r.updated} updated.` + (r.ahead && !(S.handle && S.handleOk) ? ' Save data file to add this device\'s changes to it.' : ''));
+  render();
+}
 async function checkHandle(ask) {
   if (!S.handle || !S.handle.queryPermission) return false;
   let p = await S.handle.queryPermission({ mode: 'readwrite' });
@@ -455,7 +580,16 @@ async function checkHandle(ask) {
   S.handleOk = p === 'granted'; return S.handleOk;
 }
 async function pullLinked() { if (!S.handleOk) return null; const f = await S.handle.getFile(); if (!f.size) return null; const st = await mergePayload(JSON.parse(await f.text())); if (st.ahead) scheduleAutosave(); return st; }
-function scheduleAutosave() { if (!S.handle || !S.handleOk) return; clearTimeout(autosaveTimer); autosaveTimer = setTimeout(() => writeLinked().catch((e) => { S.handleOk = false; renderSyncPill(); console.warn(e); }), 1200); }
+async function autosaveNow(tries) {
+  try { await writeLinked(); }
+  catch (e) {
+    console.warn(e); // OneDrive can hold the file for a moment while it syncs: try again before giving up
+    let p = 'denied'; try { p = await S.handle.queryPermission({ mode: 'readwrite' }); } catch (_) {}
+    if (p === 'granted' && tries < 4) { autosaveTimer = setTimeout(() => autosaveNow(tries + 1), 4000 * (tries + 1)); return; }
+    S.handleOk = false; renderSyncPill();
+  }
+}
+function scheduleAutosave() { if (!S.handle || !S.handleOk) return; clearTimeout(autosaveTimer); autosaveTimer = setTimeout(() => autosaveNow(0), 1200); }
 async function saveToDevice() {
   const name = 'My expenses data.json';
   const file = new File([fileText()], name, { type: 'application/json' });
@@ -468,7 +602,9 @@ async function saveToDevice() {
 function pickFile(input) { return new Promise((res) => { input.value = ''; input.onchange = () => res([...input.files]); input.click(); }); }
 async function openDataFile() {
   const [f] = await pickFile($('#file-json')); if (!f) return null;
-  const st = await mergePayload(JSON.parse(await f.text()));
+  const p = JSON.parse(await f.text());
+  if (p && p.format === UPDATE_FORMAT) return { added: 0, updated: 0, ahead: 0, applied: await applyUpdateFile(p) };
+  const st = await mergePayload(p);
   if (S.handle && S.handleOk) { if (st.added || st.updated || st.ahead) scheduleAutosave(); }
   else if (st.ahead) S.dirty = Math.max(S.dirty, st.ahead);
   await DB.set('dirty', S.dirty); renderSyncPill(); return st;
@@ -610,7 +746,7 @@ function parseMobills(text, name) {
     const g = (n) => (ix(n) >= 0 ? String(r[ix(n)] ?? '').trim() : '');
     const dm = String(r[dcol] || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); if (!dm) continue;
     const date = `${dm[3]}-${dm[2]}-${dm[1]}`; const desc = g('Descrição').replace(/"/g, '').trim();
-    const cat = g('Categoria'); const account = g('Conta') || g('Cartão'); const amount = money(g('Valor'));
+    const cat = g('Categoria'); const account = canonAccount(g('Conta') || g('Cartão')); const amount = money(g('Valor'));
     let id, type, dir = 'out';
     if (kind === 'trf') { dir = /entrada/i.test(desc) ? 'in' : 'out'; id = `TRF-${g('Id')}-${dir.toUpperCase()}`; type = 'transfer'; }
     else { id = `${{ exp: 'EXP', card: 'CARD', inc: 'INC' }[kind]}-${g('Id')}`; type = cat === 'Transfer' ? 'transfer' : kind === 'inc' ? 'income' : 'expense'; if (kind === 'inc') dir = 'in'; }
@@ -623,6 +759,7 @@ function parseMobills(text, name) {
 
 // ---------- navigation ----------
 let VIEW = 'add';
+let actAccount = null; // account to filter Activity by, set from the Accounts view
 function go(v) {
   VIEW = v; $$('section.view').forEach((s) => s.classList.toggle('on', s.id === 'view-' + v));
   $$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
@@ -632,7 +769,7 @@ function go(v) {
 function render() {
   renderSyncPill();
   if (VIEW === 'add') renderAdd(); else if (VIEW === 'activity') renderActivity(); else if (VIEW === 'amex') renderAmex();
-  else if (VIEW === 'insights') renderInsights(); else if (VIEW === 'more') renderMore();
+  else if (VIEW === 'insights') renderInsights(); else if (VIEW === 'more') renderMore(); else if (VIEW === 'accounts') renderAccounts();
 }
 
 // ---------- transaction form (add + edit) ----------
@@ -658,6 +795,28 @@ function txnForm(container, t, onDone) {
   const noteIn = h('input', { type: 'text', placeholder: 'Note (optional)', value: st.note || '', 'aria-label': 'Note' });
   const stmtSel = h('select', { 'aria-label': 'Amex statement' });
   const whoWrap = h('label', { class: 'f' }, h('span', { text: 'Who is it for?' }), whoSeg, h('div', { class: 'split hidden', style: 'margin-top:8px' }, mineIn));
+  const toSel = h('select', { 'aria-label': 'To account' }); let toTouched = !isNew;
+  st.other = t ? (t.type === 'transfer' ? t.to || '' : t.type === 'payment' ? t.from || '' : '') : '';
+  const lastFrom = live().filter((x) => x.type === 'payment' && x.from).sort((a, b) => (b.created || 0) - (a.created || 0))[0];
+  const catWrap = h('label', { class: 'f' }, h('span', { text: 'Category' }), catSel);
+  const acctWrap = h('label', { class: 'f' }, h('span', { text: 'Account' }), acctSel);
+  const toWrap = h('label', { class: 'f hidden' }, h('span', { text: 'To' }), toSel);
+  toSel.addEventListener('change', () => { toTouched = true; st.other = toSel.value; });
+  function drawSide() {
+    const isT = st.kind === 'transfer', isP = st.kind === 'payment';
+    catWrap.classList.toggle('hidden', isT || isP); toWrap.classList.toggle('hidden', !(isT || isP));
+    acctWrap.querySelector('span').textContent = isT ? 'From' : isP ? 'Card' : 'Account';
+    toWrap.querySelector('span').textContent = isT ? 'To' : 'Paid from';
+    if (!isT && !isP) return;
+    const am = S.settings.amexAccount;
+    if (isP && am && !touched.account && acctSel.value !== am) { if (![...acctSel.options].some((o) => o.value === am)) acctSel.append(h('option', { value: am, text: am })); acctSel.value = am; }
+    let cur = st.other;
+    if (isP && !toTouched) cur = st.who === 'other' ? '' : cur || (lastFrom && activeAccounts().includes(lastFrom.from) ? lastFrom.from : '');
+    const names = activeAccounts().filter((n) => (isT ? n !== acctSel.value : (acct(n) || {}).kind !== 'credit_card'));
+    if (cur && !names.includes(cur)) names.push(cur);
+    toSel.replaceChildren(h('option', { value: '', text: isT ? 'Somewhere else' : 'Not from my accounts' }), ...names.map((n) => h('option', { value: n, text: n })));
+    toSel.value = names.includes(cur) ? cur : ''; st.other = toSel.value;
+  }
   const stmtWrap = h('label', { class: 'f hidden' }, h('span', { text: 'Amex statement' }), stmtSel);
   const preview = h('div', { class: 'tiny muted', style: 'margin:-4px 0 12px' });
   function drawType() { typeSeg.replaceChildren(...TYPES.map(([k, lab]) => h('button', { type: 'button', class: st.kind === k ? 'on' : '', text: lab, onclick: () => { st.kind = k; if (k === 'payment' && !touched.category) st.category = 'Early payment'; drawType(); drawWho(); } }))); }
@@ -672,7 +831,7 @@ function txnForm(container, t, onDone) {
     const isAm = acctSel.value === S.settings.amexAccount;
     stmtWrap.classList.toggle('hidden', !(isAm && !isNew));
     if (isAm && !isNew) { const cur = stmtOf(dateIn.value || st.date); const keys = [...new Set([cur, ...stmtKeys()])].sort().reverse(); const sel = st.stmt || cur; stmtSel.replaceChildren(...keys.map((k) => h('option', { value: k, text: stmtName(k) + (k === cur ? ' (by date)' : ''), selected: k === sel }))); }
-    drawPreview();
+    drawSide(); drawPreview();
   }
   function drawPreview() {
     const a = parseAmount(amountIn.value) || 0;
@@ -692,18 +851,21 @@ function txnForm(container, t, onDone) {
     const a = parseAmount(amountIn.value);
     const problems = [];
     if (!a || a <= 0) problems.push('an amount');
-    if (!descIn.value.trim()) problems.push('a description');
+    const isT = st.kind === 'transfer', isP = st.kind === 'payment';
+    if (!descIn.value.trim() && !isT) problems.push('a description');
     if (!dateIn.value) problems.push('a date');
     if (!acctSel.value) problems.push('an account (add one under More)');
     if (st.who === 'split' && !(st.kind === 'income' || st.kind === 'transfer')) { const m = parseAmount(mineIn.value); if (m == null || m < 0 || m > a) problems.push('your part of the split (between $0 and the amount)'); }
     if (problems.length) { err.textContent = 'Add ' + problems.join(', ') + '.'; err.classList.remove('hidden'); return; }
     const rec = Object.assign(t ? { ...t } : { id: uid(), src: 'app', created: Date.now() }, {
-      date: dateIn.value, type: st.kind === 'refund' ? 'expense' : st.kind, amount: r2(st.kind === 'refund' ? -a : a), description: descIn.value.trim(),
-      category: catSel.value || (st.kind === 'payment' ? 'Early payment' : st.kind === 'transfer' ? 'Transfer' : guessCategory(descIn.value, st.kind)),
+      date: dateIn.value, type: st.kind === 'refund' ? 'expense' : st.kind, amount: r2(st.kind === 'refund' ? -a : a), description: descIn.value.trim() || (isT ? (toSel.value ? `To ${toSel.value}` : 'Transfer') : ''),
+      category: isT ? 'Transfer' : isP ? 'Early payment' : catSel.value || guessCategory(descIn.value, st.kind),
       account: acctSel.value, note: noteIn.value.trim(), who: st.kind === 'income' ? 'me' : st.kind === 'transfer' ? 'skip' : st.who, review: false });
     if (rec.who === 'split') rec.mine = r2(parseAmount(mineIn.value) || 0); else delete rec.mine;
     if (!stmtWrap.classList.contains('hidden')) { const sel = stmtSel.value; rec.stmt = sel && sel !== stmtOf(rec.date) ? sel : undefined; } else if (isNew) delete rec.stmt;
     if (rec.type === 'transfer' && !rec.dir) rec.dir = 'out';
+    if (isT && toSel.value && toSel.value !== rec.account) rec.to = toSel.value; else delete rec.to;
+    if (isP && toSel.value) rec.from = toSel.value; else delete rec.from;
     const prev = t ? { ...t } : null;
     await persist('txns', rec); guessIndex = null;
     onDone && onDone(rec);
@@ -714,7 +876,7 @@ function txnForm(container, t, onDone) {
     h('label', { class: 'f' }, h('span', { text: 'Amount' }), amountIn), preview,
     h('label', { class: 'f' }, h('span', { text: 'Description' }), descIn),
     h('label', { class: 'f' }, h('span', { text: 'Type' }), typeSeg), whoWrap,
-    h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Category' }), catSel), h('label', { class: 'f' }, h('span', { text: 'Account' }), acctSel)),
+    h('div', { class: 'two' }, catWrap, acctWrap, toWrap),
     h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Date' }), dateIn), h('label', { class: 'f' }, h('span', { text: 'Note' }), noteIn)),
     stmtWrap, err, saveBtn);
   drawType(); drawWho();
@@ -726,7 +888,8 @@ function txnRow(t, opts = {}) {
   const sh = share(t); const isRefund = t.type === 'expense' && t.amount < 0;
   const sign = t.type === 'income' || isRefund || (t.type === 'transfer' && dirOf(t) === 'in') || t.type === 'payment' ? '+' : '−';
   const cls = t.type === 'income' ? 'good' : '';
-  const sub = [opts.day === false ? null : fmtDate(t.date), t.category, t.account].filter(Boolean).join(' · ');
+  const where = t.type === 'transfer' && t.to ? `${t.account} → ${t.to}` : t.type === 'payment' && t.from ? `${t.account} · from ${t.from}` : t.account;
+  const sub = [opts.day === false ? null : fmtDate(t.date), t.category, where].filter(Boolean).join(' · ');
   const whoChip = t.type === 'expense' && t.who && t.who !== 'me' ? h('span', { class: 'chip ' + t.who, text: t.who === 'split' ? `Split, mine ${money(t.mine || 0)}` : nm(t.who) }) : null;
   return h('div', { class: 'item', role: 'button', tabindex: '0', onclick: () => openEdit(t), onkeydown: (e) => { if (e.key === 'Enter') openEdit(t); } },
     h('div', { class: 'd' }, h('div', { class: 't' }, t.description || '(no description)', whoChip, t.review ? h('span', { class: 'chip check', text: 'check' }) : null,
@@ -771,11 +934,12 @@ function renderActivity() {
   const all = live();
   const months = [...new Set(all.map((t) => t.date.slice(0, 7)))].sort().reverse();
   sel('#f-month', [['', 'All dates'], ...[...new Set(months.map((m) => m.slice(0, 4)))].map((y) => [y, y]), ...months.slice(0, 36).map((m) => [m, stmtName(m)])]);
-  sel('#f-account', [['', 'All accounts'], ...[...new Set(all.map((t) => t.account))].sort().map((a) => [a, a])]);
+  if (actAccount != null) $('#f-account').value = '';
+  sel('#f-account', [['', 'All accounts'], ...[...new Set(all.flatMap((t) => [t.account, t.to, t.from]).filter(Boolean))].sort().map((a) => [a, a])], actAccount); actAccount = null;
   sel('#f-cat', [['', 'All categories'], ...[...new Set(all.map((t) => t.category).filter(Boolean))].sort().map((c) => [c, c])]);
   sel('#f-who', [['', 'Anyone'], ['me', S.settings.me], ['joint', 'Joint'], ['other', S.settings.other], ['split', 'Split']]);
   const q = norm($('#q').value), mo = $('#f-month').value, ac = $('#f-account').value, ca = $('#f-cat').value, wh = $('#f-who').value, ck = $('#f-check').checked;
-  const rows = all.filter((t) => (!mo || t.date.startsWith(mo)) && (!ac || t.account === ac) && (!ca || t.category === ca) && (!wh || t.who === wh) && (!ck || t.review)
+  const rows = all.filter((t) => (!mo || t.date.startsWith(mo)) && (!ac || t.account === ac || t.to === ac || t.from === ac) && (!ca || t.category === ca) && (!wh || t.who === wh) && (!ck || t.review)
     && (!q || norm(`${t.description} ${t.category} ${t.note || ''} ${t.account}`).includes(q))).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.created || 0) - (a.created || 0)));
   const spent = rows.filter((t) => counts(t) && t.type === 'expense').reduce((s, t) => s + share(t), 0);
   const inc = rows.filter((t) => counts(t) && t.type === 'income').reduce((s, t) => s + share(t), 0);
@@ -787,6 +951,49 @@ function renderActivity() {
   if (!rows.length) list.append(h('div', { class: 'empty', text: 'No transactions match.' }));
   $('#act-more').classList.toggle('hidden', rows.length <= actLimit);
   $('#act-export').onclick = () => downloadCSV(rows, 'Expenses export ' + todayStr() + '.csv');
+}
+function renderAccounts() {
+  const box = $('#acct-body'); box.replaceChildren();
+  const st = S.settings; const act = accounts().filter((a) => a.active !== false);
+  const banks = act.filter((a) => a.kind !== 'credit_card'); const cards = act.filter((a) => a.kind === 'credit_card');
+  const bal = new Map(banks.map((a) => [a.name, balanceOf(a)]));
+  const set = banks.filter((a) => bal.get(a.name)); const total = r2(set.reduce((s, a) => s + bal.get(a.name).value, 0));
+  const am = st.amexAccount && acct(st.amexAccount) ? statement(stmtOf(todayStr())) : null;
+  const kpi = (lab, v, cls) => h('div', { class: 'kpi' }, h('div', { class: 'lab', text: lab }), h('div', { class: 'val' + (cls ? ' ' + cls : ''), text: money(v) }));
+  box.append(h('div', { class: 'card' }, h('h2', { text: 'Your money' }),
+    set.length ? h('div', { class: 'kpis', style: 'margin:8px 0 0' }, kpi('In your accounts', total), am && am.meOwes ? kpi(`Your share of the ${stmtName(am.key)} Amex`, am.meOwes) : null, am && am.meOwes ? kpi('After that', r2(total - am.meOwes)) : null)
+      : h('p', { class: 'muted', text: 'Tap an account below and type its balance from your bank app. From then on, what you add here keeps it up to date.' }),
+    h('p', { class: 'tiny muted', style: 'margin:10px 0 0' }, [banks.some((a) => a.joint) ? 'Joint accounts count your share only.' : '', set.length && set.length < banks.length ? `${banks.length - set.length} account${banks.length - set.length === 1 ? ' has' : 's have'} no balance yet.` : ''].filter(Boolean).join(' '))));
+  const row = (a, main, sub, onclick, cls) => h('div', { class: 'item', role: 'button', tabindex: '0', onclick, onkeydown: (e) => { if (e.key === 'Enter') onclick(); } },
+    h('div', { class: 'd' }, h('div', { class: 't' }, a.name), h('div', { class: 's', text: sub })),
+    h('div', { class: 'a' + (cls ? ' ' + cls : '') }, h('div', { text: main })));
+  const list = h('div', { class: 'list' },
+    banks.map((a) => { const b = bal.get(a.name); return row(a, b ? money(b.value) : '—', (a.joint ? 'Joint, your share · ' : '') + (b ? `As at ${fmtDate(b.since)}` + (b.n ? ` · ${b.n} entr${b.n === 1 ? 'y' : 'ies'} since` : '') : 'Tap to set the balance'), () => openAccount(a), b && b.value < 0 ? 'bad' : ''); }),
+    cards.map((a) => { if (a.name === st.amexAccount && am) return row(a, money(am.total), `${stmtName(am.key)} statement so far · yours ${money(am.meOwes)}`, () => go('amex'));
+      return row(a, '', 'Credit card', () => { actAccount = a.name; go('activity'); }); }));
+  box.append(h('div', { class: 'card' }, h('h2', { text: 'Accounts' }), banks.length || cards.length ? list : h('div', { class: 'empty', text: 'No accounts in use. Add one under More → Accounts.' }),
+    h('p', { class: 'tiny muted', style: 'margin:12px 0 0' }, 'Moving money between your accounts, or paying off a card? Add it as a Transfer and pick From and To. Accounts not in use are hidden: change that under More → Accounts.')));
+}
+function openAccount(a) {
+  const b = balanceOf(a); const body = h('div');
+  const close = sheet(a.name, body, { onClose: () => render() });
+  const amt = h('input', { type: 'text', inputmode: 'decimal', class: 'amount', value: b ? b.value.toFixed(2) : '', placeholder: '$0.00', 'aria-label': 'Balance right now' });
+  const joint = h('input', { type: 'checkbox', checked: !!a.joint });
+  body.append(
+    h('label', { class: 'f' }, h('span', { text: a.joint ? 'Your share of the balance right now' : 'Balance right now' }), amt),
+    h('p', { class: 'tiny muted', style: 'margin:-4px 0 12px' }, 'Type what your bank app shows. Everything already in the app counts as included; what you add from now on moves the balance up and down.'),
+    h('label', { class: 'small', style: 'display:block;margin-bottom:14px' }, joint, ' Joint account: count only my share of each entry'),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: async () => {
+        const v = amt.value.trim() === '' ? null : parseAmount(amt.value);
+        if (amt.value.trim() !== '' && v == null) return toast('That amount doesn’t look right.');
+        let ch = false;
+        if (!!a.joint !== joint.checked) { a.joint = joint.checked; ch = true; }
+        if (v != null && (!b || Math.abs(v - b.value) > 0.004)) { a.balance = { amount: r2(v), asOf: todayStr(), at: Date.now() }; ch = true; }
+        if (ch) { touchAcc(a); await saveSettings(); toast('Saved'); }
+        close(); } }),
+      h('button', { class: 'btn', type: 'button', text: 'See its entries', onclick: () => { actAccount = a.name; close(); go('activity'); } })),
+    b ? h('p', { class: 'tiny muted', style: 'margin:12px 0 0' }, `Set to ${money(a.balance.amount)} on ${fmtDate(a.balance.asOf)}${b.n ? `, then moved by ${b.n} entr${b.n === 1 ? 'y' : 'ies'}` : ''}.`) : null);
 }
 function csvCell(v) { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function downloadCSV(rows, name) {
@@ -1026,7 +1233,8 @@ function renderMore() {
     h('p', { class: 'small' }, S.handle && S.handleOk ? `Linked to “${S.handle.name}”. Changes save to it automatically.` : S.handle ? `Linked to “${S.handle.name}”, but this browser needs your OK to use it again.` : S.dirty ? `${S.dirty} change${S.dirty === 1 ? '' : 's'} since you last saved the file.` : `Last saved ${ago(S.lastSaved)}.`),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', type: 'button', text: 'Save data file', onclick: async () => { if (S.handle && (await checkHandle(true))) { await writeLinked(); toast('Saved to your linked file.'); } else { const r = await saveToDevice(); if (r !== 'cancelled') toast(r === 'shared' ? 'Saved. Replace your old file when asked.' : 'Downloaded. Move it into your synced folder, replacing the old one.'); } renderMore(); } }),
-      h('button', { class: 'btn', type: 'button', text: 'Get latest from file', onclick: async () => { try { const r = await openDataFile(); if (r) toast(`From your file: ${r.added} new, ${r.updated} updated.` + (r.ahead && !(S.handle && S.handleOk) ? ' Save data file to add this device\'s changes to it.' : '')); render(); } catch (e) { toast(e.message); } } }),
+      h('button', { class: 'btn', type: 'button', text: 'Get latest from file', onclick: async () => { try { await afterOpen(await getLatest()); } catch (e) { if (e.name !== 'AbortError') toast(e.message); } } }),
+      S.handle && canLink() ? h('button', { class: 'btn', type: 'button', text: 'Open another file…', onclick: async () => { try { await afterOpen(await openDataFile()); } catch (e) { toast(e.message); } } }) : null,
       canLink() ? h('button', { class: 'btn', type: 'button', text: S.handle ? 'Reconnect / change linked file' : 'Link a file (auto-save)', onclick: async () => { try { if (S.handle && !S.handleOk && (await checkHandle(true))) { const r = await pullLinked(); toast(r ? `Reconnected. ${r.added} new, ${r.updated} updated from the file.` : 'Reconnected.'); scheduleAutosave(); } else { const r = await openAndLink(); toast(`Linked. ${r.added} new, ${r.updated} updated from the file.`); } } catch (e) { if (e.name !== 'AbortError') toast(e.message); } render(); } }) : null),
     h('p', { class: 'tiny muted', style: 'margin-top:10px' }, 'Opening a file merges it with what’s here: nothing is lost, and the newest version of each entry wins. Do it before you start on a device you haven’t used for a while, and save afterwards.'));
   // import
@@ -1038,13 +1246,14 @@ function renderMore() {
   const nameCard = h('div', { class: 'card' }, h('h2', { text: 'Names' }), h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'You' }), meIn), h('label', { class: 'f' }, h('span', { text: 'Your partner' }), otIn)),
     h('button', { class: 'btn small', type: 'button', text: 'Save names', onclick: async () => { st.me = meIn.value.trim() || 'Me'; st.other = otIn.value.trim() || 'Partner'; await saveSettings(); toast('Saved'); render(); } }));
   // accounts
-  const accRows = accounts().map((a, i) => h('div', { class: 'setrow acc' }, h('div', { class: 'full', style: 'font-weight:600' }, a.name), h('select', { 'aria-label': 'Kind of account', onchange: async (e) => { a.kind = e.target.value; await saveSettings(); } }, [['bank', 'Bank account'], ['credit_card', 'Credit card'], ['cash', 'Cash'], ['gift_card', 'Gift card']].map(([v, l]) => h('option', { value: v, text: l, selected: a.kind === v }))),
-    h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: a.active !== false, onchange: async (e) => { a.active = e.target.checked; await saveSettings(); } }), ' In use'),
-    h('div', {}, h('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: async () => { const n = prompt('New name for ' + a.name, a.name); if (!n || n === a.name) return; if (acct(n)) return toast('That name is taken.'); const old = a.name; a.name = n.trim(); if (st.amexAccount === old) st.amexAccount = a.name; const ch = live().filter((t) => t.account === old).map((t) => ({ ...t, account: a.name })); await persist('txns', ch); await saveSettings(); render(); } }))));
+  const accRows = accounts().map((a, i) => h('div', { class: 'setrow acc' }, h('div', { class: 'full', style: 'font-weight:600' }, a.name), h('select', { 'aria-label': 'Kind of account', onchange: async (e) => { a.kind = e.target.value; touchAcc(a); await saveSettings(); } }, [['bank', 'Bank account'], ['credit_card', 'Credit card'], ['cash', 'Cash'], ['gift_card', 'Gift card']].map(([v, l]) => h('option', { value: v, text: l, selected: a.kind === v }))),
+    h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: a.active !== false, onchange: async (e) => { a.active = e.target.checked; touchAcc(a); await saveSettings(); } }), ' In use'),
+    h('label', { class: 'small', title: 'For a joint account: balances count only your share of each entry' }, h('input', { type: 'checkbox', checked: !!a.joint, onchange: async (e) => { a.joint = e.target.checked; touchAcc(a); await saveSettings(); } }), ' Joint (my share)'),
+    h('div', {}, h('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: async () => { const n = (prompt('New name for ' + a.name + ' (past entries move with it)', a.name) || '').trim(); if (!n || n === a.name) return; if (acct(n) && !confirm(`“${n}” already exists. Merge “${a.name}” into it? All of its entries move to “${n}”.`)) return; const c = await renameAccount(a.name, n); toast(`Done. ${c.toLocaleString()} entries updated.`); render(); } }))));
   const newAcc = h('input', { type: 'text', placeholder: 'New account name' });
   const amexSel = h('select', { onchange: async (e) => { st.amexAccount = e.target.value; await saveSettings(); toast('Saved'); } }, h('option', { value: '', text: '(none)' }), accounts().map((a) => h('option', { value: a.name, text: a.name, selected: st.amexAccount === a.name })));
   const accCard = h('div', { class: 'card' }, h('h2', { text: 'Accounts' }), h('div', {}, accRows),
-    h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, newAcc), h('button', { class: 'btn', type: 'button', text: 'Add account', onclick: async () => { const n = newAcc.value.trim(); if (!n || acct(n)) return; st.accounts.push({ name: n, kind: /amex|card|visa|master/i.test(n) ? 'credit_card' : 'bank', active: true }); await saveSettings(); render(); } })),
+    h('div', { class: 'row', style: 'margin-top:10px' }, h('div', { class: 'grow' }, newAcc), h('button', { class: 'btn', type: 'button', text: 'Add account', onclick: async () => { const n = newAcc.value.trim(); if (!n || acct(n)) return; st.accounts.push({ name: n, kind: /amex|card|visa|master/i.test(n) ? 'credit_card' : 'bank', active: true, updated: Date.now() }); await saveSettings(); render(); } })),
     h('label', { class: 'f', style: 'margin-top:12px' }, h('span', { text: 'Shared card that uses statements and the split' }), amexSel),
     h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Statements start on day' }), h('input', { type: 'number', min: 1, max: 28, value: st.stmtDay, onchange: async (e) => { st.stmtDay = Math.min(28, Math.max(1, +e.target.value || 2)); await saveSettings(); } })),
       h('label', { class: 'f' }, h('span', { text: 'Match CSV lines within (days)' }), h('input', { type: 'number', min: 0, max: 10, value: st.matchDays, onchange: async (e) => { st.matchDays = Math.min(10, Math.max(0, +e.target.value || 0)); await saveSettings(); } }))));
@@ -1090,7 +1299,10 @@ async function start() {
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   $$('#tabs button').forEach((b) => b.addEventListener('click', () => go(b.dataset.view)));
   $$('[data-go]').forEach((b) => b.addEventListener('click', () => go(b.dataset.go)));
-  $('#syncpill').addEventListener('click', () => go('more'));
+  $('#syncpill').addEventListener('click', async () => {
+    if (S.handle && !S.handleOk && canLink()) { try { if (await checkHandle(true)) { const r = await pullLinked(); if (S.dirty || !r) scheduleAutosave(); toast(r && (r.added || r.updated) ? `Reconnected. ${r.added} new, ${r.updated} updated from your file.` : 'Reconnected to your file.'); render(); return; } } catch (e) { console.warn(e); } }
+    go('more');
+  });
   ['#q', '#f-month', '#f-account', '#f-cat', '#f-who', '#f-check'].forEach((s) => $(s).addEventListener(s === '#q' ? 'input' : 'change', () => { actLimit = 150; renderActivity(); }));
   $('#act-more').addEventListener('click', () => { actLimit += 300; renderActivity(); });
   $('#act-import').addEventListener('click', () => startImport());
