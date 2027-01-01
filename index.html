@@ -85,6 +85,7 @@
   table.t { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   table.t th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; font-size: 12.5px; }
   table.t td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  table.t tr.tot td { font-weight: 600; border-bottom: none; }
   table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   table.t tr.click { cursor: pointer; }
   .scroll { overflow-x: auto; }
@@ -128,6 +129,7 @@
   details.box summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
   .hidden { display: none !important; }
   @media (max-width: 640px) { .wideonly { display: none; } }
+  @media (max-width: 640px) { table.t th, table.t td { padding: 7px 5px; } }
   .setrow { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: center; }
   .setrow:last-child { border-bottom: 0; }
   .setrow .full { grid-column: 1 / -1; }
@@ -245,7 +247,7 @@
    Expenses — a private, offline expense tracker.
    All data lives in this browser (IndexedDB). A data file moves it between devices.
    ============================================================ */
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.1';
 const FILE_FORMAT = 'expenses-app-data';
 const UPDATE_FORMAT = 'expenses-app-update';
 
@@ -351,7 +353,7 @@ function flowFor(t, name) {
   const a = acct(name); const mine = (x) => (a && a.joint ? x * mineFrac(t) : x);
   if (t.type === 'transfer') {
     const amt = Math.abs(t.amount);
-    if (t.to) return (t.to === name ? amt : 0) - (t.account === name ? amt : 0);
+    if (t.to) { const toCard = (acct(t.to) || {}).kind === 'credit_card'; const mineOut = a && a.joint && toCard ? amt * (t.part === 'me' ? 1 : t.part === 'other' ? 0 : 0.5) : amt; return (t.to === name ? amt : 0) - (t.account === name ? mineOut : 0); }
     return t.account === name ? (dirOf(t) === 'in' ? amt : -amt) : 0;
   }
   if (t.type === 'payment') return t.from === name ? -mine(Math.abs(t.amount)) : 0;
@@ -480,6 +482,97 @@ function statement(key) {
   return { key, imported, src, ...r, spend, early, meOwes: r.me + r.eme + (r.joint + r.ejoint) / 2, otherOwes: r.other + r.eother + (r.joint + r.ejoint) / 2,
     total: spend + early, amexTotal: rec && rec.amexTotal != null && rec.amexTotal !== '' ? Number(rec.amexTotal) : null, note: rec ? rec.note || '' : '',
     toCheck: txns.filter((t) => t.review).length, txns, counted, legLines, notOn };
+}
+
+// ---------- paying off the card ----------
+const addMonths = (key, n) => { let [y, m] = key.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${pad(m)}`; };
+const partName = (p) => (p === 'joint' ? 'Joint' : p === 'me' ? S.settings.me : p === 'other' ? S.settings.other : p === 'whole' ? 'Whole balance' : 'Auto');
+// payments made after purchases: transfers to the card, plus payment lines imported onto it that aren't the same payment
+function cardPayments(card) {
+  const all = live();
+  const logged = all.filter((t) => t.type === 'transfer' && t.to === card);
+  const onCard = all.filter((t) => t.type === 'transfer' && t.account === card && !t.to && dirOf(t) === 'in');
+  const used = new Set();
+  const extra = onCard.filter((c) => { const m = logged.find((l) => !used.has(l.id) && Math.abs(Math.abs(l.amount) - Math.abs(c.amount)) < 0.005 && Math.abs(dnum(l.date) - dnum(c.date)) <= 5); if (m) { used.add(m.id); return false; } return true; });
+  return [...logged, ...extra].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0)));
+}
+// the first statement whose purchases were logged here (earlier ones came from Mobills or the tracker, and count as paid)
+function firstTrackedKey() {
+  if (S.settings.payFrom) return S.settings.payFrom;
+  let k = null; for (const t of S.txns.values()) if (isAmex(t) && (t.type === 'expense' || t.type === 'payment')) { const x = tStmt(t); if (!k || x < k) k = x; }
+  return k;
+}
+function payoffParts(r) {
+  const s = r.s; const K = ['joint', 'me', 'other'];
+  const part = { joint: { buy: r2(s.joint), paid: r2(-s.ejoint) }, me: { buy: r2(s.me), paid: r2(-s.eme) }, other: { buy: r2(s.other), paid: r2(-s.eother) } };
+  const left = (k) => r2(part[k].buy - part[k].paid);
+  for (const a of r.alloc) {
+    let p = a.t.part; a.auto = !p;
+    if (!p) { // work out what a payment was for: the joint account pays joint; an exact match pays that part; enough for everything pays the lot; otherwise whoever paid
+      const from = acct(a.t.account); const pos = K.filter((k) => left(k) > 0.005); const all = r2(pos.reduce((x, k) => x + left(k), 0));
+      const exact = pos.find((k) => Math.abs(left(k) - a.amount) < 0.005);
+      p = from && from.joint ? 'joint' : exact || (all > 0.005 && a.amount >= all - 0.005 ? 'whole' : a.t.account ? 'me' : 'other');
+    }
+    a.eff = p;
+    if (p === 'whole') { // spread over what's left on each part, anything extra counts as overpaid by whoever paid
+      const pos = K.filter((k) => left(k) > 0.005); const all = r2(pos.reduce((x, k) => x + left(k), 0)); let rem = a.amount;
+      pos.forEach((k, i) => { const x = i === pos.length - 1 ? Math.min(rem, left(k)) : Math.min(left(k), r2(a.amount * left(k) / all)); part[k].paid = r2(part[k].paid + x); rem = r2(rem - x); });
+      if (rem > 0.004) { const k = a.t.account ? 'me' : 'other'; part[k].paid = r2(part[k].paid + rem); }
+    } else part[p].paid = r2(part[p].paid + a.amount);
+  }
+  for (const k of K) part[k].left = left(k);
+  const paidLater = r2(r.alloc.reduce((x, a) => x + a.amount, 0));
+  if (r.marked) return { part, loose: 0, paidLater, left: 0, meLeft: 0, otherLeft: 0 };
+  // what each person still has to cover: their own purchases plus half of any joint left
+  return { part, loose: 0, paidLater, left: r2(s.total - paidLater), meLeft: Math.max(0, r2(part.me.left + part.joint.left / 2)), otherLeft: Math.max(0, r2(part.other.left + part.joint.left / 2)) };
+}
+// payments go to the oldest statement not yet paid off, like the card company applies them
+function cardLedger() {
+  const card = S.settings.amexAccount; const first = card ? firstTrackedKey() : null;
+  if (!first) return { first: null, keys: [], rows: new Map() };
+  const pays = cardPayments(card); let last = stmtOf(todayStr());
+  for (const t of pays) { const k = stmtOf(t.date); if (k > last) last = k; }
+  const keys = []; for (let k = first; k <= last; k = addMonths(k, 1)) keys.push(k);
+  const rows = new Map();
+  for (const k of keys) { const s = statement(k); const marked = !!(S.stmts.get(k) || {}).paid; rows.set(k, { key: k, s, marked, due: marked ? 0 : r2(s.total), alloc: [] }); }
+  for (const t of pays) {
+    const pk = stmtOf(t.date); if (pk < first) continue;
+    let left = Math.abs(t.amount);
+    for (const k of keys) {
+      if (k > pk || left < 0.005) break;
+      const r = rows.get(k); const rem = r2(r.due - r.alloc.reduce((a, x) => a + x.amount, 0));
+      if (rem > 0.005) { const x = r2(Math.min(rem, left)); r.alloc.push({ t, amount: x }); left = r2(left - x); }
+    }
+    if (left >= 0.005) (rows.get(pk) || rows.get(keys[keys.length - 1])).alloc.push({ t, amount: r2(left), extra: true });
+  }
+  for (const r of rows.values()) Object.assign(r, payoffParts(r));
+  return { first, keys, rows };
+}
+function recordCardPayment(part, amount) {
+  const card = S.settings.amexAccount; const body = h('div');
+  const close = sheet('Record a payment', body, { onClose: () => render() });
+  const amt = h('input', { type: 'text', inputmode: 'decimal', class: 'amount', value: amount > 0 ? amount.toFixed(2) : '', placeholder: '$0.00', 'aria-label': 'Amount paid' });
+  const logged = cardPayments(card).filter((t) => t.to === card && t.account);
+  const froms = activeAccounts().filter((n) => (acct(n) || {}).kind !== 'credit_card');
+  const samePart = logged.filter((t) => (t.part || '') === (part || '') && froms.includes(t.account)).pop();
+  const byKind = froms.find((n) => (part === 'joint' ? !!(acct(n) || {}).joint : !(acct(n) || {}).joint && (acct(n) || {}).kind !== 'cash'));
+  const lastLogged = samePart || (byKind ? { account: byKind } : logged.pop());
+  const fromSel = h('select', { 'aria-label': 'Paid from' }, froms.map((n) => h('option', { value: n, text: n })), h('option', { value: '', text: `Not from my accounts (${S.settings.other} paid)` }));
+  fromSel.value = part === 'other' ? '' : lastLogged && froms.includes(lastLogged.account) ? lastLogged.account : froms[0] || '';
+  const forSel = h('select', { 'aria-label': 'What it pays for' }, [['', 'Auto (from the account and amount)'], ['joint', 'Joint purchases'], ['me', `${S.settings.me}’s purchases`], ['other', `${S.settings.other}’s purchases`], ['whole', 'Whole balance']].map(([v, t]) => h('option', { value: v, text: t })));
+  forSel.value = part || '';
+  const dateIn = h('input', { type: 'date', value: todayStr(), 'aria-label': 'Date paid' });
+  const err = h('p', { class: 'small bad hidden' });
+  body.append(h('label', { class: 'f' }, h('span', { text: 'Amount' }), amt),
+    h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Paid from' }), fromSel), h('label', { class: 'f' }, h('span', { text: 'For' }), forSel)),
+    h('label', { class: 'f' }, h('span', { text: 'Date' }), dateIn), err,
+    h('div', { class: 'row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save payment', onclick: async () => {
+      const v = parseAmount(amt.value); if (v == null || v <= 0) { err.textContent = 'Add the amount you paid.'; err.classList.remove('hidden'); return; }
+      const p = forSel.value;
+      const rec = { id: uid(), src: 'app', created: Date.now(), date: dateIn.value || todayStr(), type: 'transfer', dir: 'out', who: 'skip', category: 'Transfer', amount: r2(v),
+        account: fromSel.value, to: card, description: `${card} payment` + (p && p !== 'whole' ? ` (${p === 'joint' ? 'joint' : partName(p)})` : '') };
+      if (p) rec.part = p;
+      await persist('txns', rec); close(); toast(`Saved ${money(v)} paid to ${card}`); } })));
 }
 
 // ---------- merchant rules & category guesses ----------
@@ -686,7 +779,7 @@ function readLines(rows, map, outIs) {
 function buildReview(account, lines) {
   const a = acct(account) || { kind: 'bank' }; const isCard = a.kind === 'credit_card'; const amexAcct = account === S.settings.amexAccount;
   const all = live(); const existing = new Set(all.filter((t) => t.ext).map((t) => t.ext));
-  const cands = all.filter((t) => t.account === account && !t.ext && t.src !== 'mobills');
+  const cands = all.filter((t) => (t.account === account || (isCard && t.type === 'transfer' && t.to === account)) && !t.ext && t.src !== 'mobills');
   const used = new Set(); const occ = new Map();
   const members = new Map(); lines.forEach((l) => l.member && members.set(l.member, (members.get(l.member) || 0) + 1));
   const mainMember = topKey(members);
@@ -696,7 +789,8 @@ function buildReview(account, lines) {
     if (existing.has(r.ext)) return Object.assign(r, { status: 'dup', include: false });
     let best = null, bd = 1e9;
     for (const t of cands) {
-      if (used.has(t.id) || dirOf(t) !== l.dir || Math.abs(Math.abs(t.amount) - l.amt) > 0.005) continue;
+      const tdir = t.to === account && t.account !== account ? 'in' : dirOf(t);
+      if (used.has(t.id) || tdir !== l.dir || Math.abs(Math.abs(t.amount) - l.amt) > 0.005) continue;
       const dd = Math.abs(dnum(t.date) - dnum(l.date)); if (dd > (S.settings.matchDays ?? 3)) continue; if (dd < bd) { bd = dd; best = t; }
     }
     if (best) { used.add(best.id); return Object.assign(r, { status: 'matched', match: best, type: best.type, who: best.who, category: best.category }); }
@@ -801,13 +895,17 @@ function txnForm(container, t, onDone) {
   const catWrap = h('label', { class: 'f' }, h('span', { text: 'Category' }), catSel);
   const acctWrap = h('label', { class: 'f' }, h('span', { text: 'Account' }), acctSel);
   const toWrap = h('label', { class: 'f hidden' }, h('span', { text: 'To' }), toSel);
-  toSel.addEventListener('change', () => { toTouched = true; st.other = toSel.value; });
+  const partSel = h('select', { 'aria-label': 'What it pays for' }, [['', 'Auto (from the account and amount)'], ['joint', 'Joint purchases'], ['me', `${S.settings.me}’s purchases`], ['other', `${S.settings.other}’s purchases`], ['whole', 'Whole balance']].map(([v, x]) => h('option', { value: v, text: x })));
+  partSel.value = (t && t.part) || '';
+  const partWrap = h('label', { class: 'f hidden' }, h('span', { text: 'Paying off' }), partSel);
+  const drawPart = () => partWrap.classList.toggle('hidden', !(st.kind === 'transfer' && (acct(toSel.value) || {}).kind === 'credit_card'));
+  toSel.addEventListener('change', () => { toTouched = true; st.other = toSel.value; drawPart(); });
   function drawSide() {
     const isT = st.kind === 'transfer', isP = st.kind === 'payment';
     catWrap.classList.toggle('hidden', isT || isP); toWrap.classList.toggle('hidden', !(isT || isP));
     acctWrap.querySelector('span').textContent = isT ? 'From' : isP ? 'Card' : 'Account';
     toWrap.querySelector('span').textContent = isT ? 'To' : 'Paid from';
-    if (!isT && !isP) return;
+    if (!isT && !isP) { drawPart(); return; }
     const am = S.settings.amexAccount;
     if (isP && am && !touched.account && acctSel.value !== am) { if (![...acctSel.options].some((o) => o.value === am)) acctSel.append(h('option', { value: am, text: am })); acctSel.value = am; }
     let cur = st.other;
@@ -815,7 +913,7 @@ function txnForm(container, t, onDone) {
     const names = activeAccounts().filter((n) => (isT ? n !== acctSel.value : (acct(n) || {}).kind !== 'credit_card'));
     if (cur && !names.includes(cur)) names.push(cur);
     toSel.replaceChildren(h('option', { value: '', text: isT ? 'Somewhere else' : 'Not from my accounts' }), ...names.map((n) => h('option', { value: n, text: n })));
-    toSel.value = names.includes(cur) ? cur : ''; st.other = toSel.value;
+    toSel.value = names.includes(cur) ? cur : ''; st.other = toSel.value; drawPart();
   }
   const stmtWrap = h('label', { class: 'f hidden' }, h('span', { text: 'Amex statement' }), stmtSel);
   const preview = h('div', { class: 'tiny muted', style: 'margin:-4px 0 12px' });
@@ -866,6 +964,7 @@ function txnForm(container, t, onDone) {
     if (rec.type === 'transfer' && !rec.dir) rec.dir = 'out';
     if (isT && toSel.value && toSel.value !== rec.account) rec.to = toSel.value; else delete rec.to;
     if (isP && toSel.value) rec.from = toSel.value; else delete rec.from;
+    if (isT && rec.to && (acct(rec.to) || {}).kind === 'credit_card' && partSel.value) rec.part = partSel.value; else delete rec.part;
     const prev = t ? { ...t } : null;
     await persist('txns', rec); guessIndex = null;
     onDone && onDone(rec);
@@ -876,7 +975,7 @@ function txnForm(container, t, onDone) {
     h('label', { class: 'f' }, h('span', { text: 'Amount' }), amountIn), preview,
     h('label', { class: 'f' }, h('span', { text: 'Description' }), descIn),
     h('label', { class: 'f' }, h('span', { text: 'Type' }), typeSeg), whoWrap,
-    h('div', { class: 'two' }, catWrap, acctWrap, toWrap),
+    h('div', { class: 'two' }, catWrap, acctWrap, toWrap), partWrap,
     h('div', { class: 'two' }, h('label', { class: 'f' }, h('span', { text: 'Date' }), dateIn), h('label', { class: 'f' }, h('span', { text: 'Note' }), noteIn)),
     stmtWrap, err, saveBtn);
   drawType(); drawWho();
@@ -888,7 +987,7 @@ function txnRow(t, opts = {}) {
   const sh = share(t); const isRefund = t.type === 'expense' && t.amount < 0;
   const sign = t.type === 'income' || isRefund || (t.type === 'transfer' && dirOf(t) === 'in') || t.type === 'payment' ? '+' : '−';
   const cls = t.type === 'income' ? 'good' : '';
-  const where = t.type === 'transfer' && t.to ? `${t.account} → ${t.to}` : t.type === 'payment' && t.from ? `${t.account} · from ${t.from}` : t.account;
+  const where = t.type === 'transfer' && t.to ? `${t.account || nm('other')} → ${t.to}${t.part && t.part !== 'whole' ? ` (${t.part === 'joint' ? 'joint' : nm(t.part)})` : ''}` : t.type === 'payment' && t.from ? `${t.account} · from ${t.from}` : t.account;
   const sub = [opts.day === false ? null : fmtDate(t.date), t.category, where].filter(Boolean).join(' · ');
   const whoChip = t.type === 'expense' && t.who && t.who !== 'me' ? h('span', { class: 'chip ' + t.who, text: t.who === 'split' ? `Split, mine ${money(t.mine || 0)}` : nm(t.who) }) : null;
   return h('div', { class: 'item', role: 'button', tabindex: '0', onclick: () => openEdit(t), onkeydown: (e) => { if (e.key === 'Enter') openEdit(t); } },
@@ -958,10 +1057,12 @@ function renderAccounts() {
   const banks = act.filter((a) => a.kind !== 'credit_card'); const cards = act.filter((a) => a.kind === 'credit_card');
   const bal = new Map(banks.map((a) => [a.name, balanceOf(a)]));
   const set = banks.filter((a) => bal.get(a.name)); const total = r2(set.reduce((s, a) => s + bal.get(a.name).value, 0));
-  const am = st.amexAccount && acct(st.amexAccount) ? statement(stmtOf(todayStr())) : null;
+  const led = st.amexAccount && acct(st.amexAccount) ? cardLedger() : null; let cardLeft = 0, myLeft = 0;
+  if (led) for (const r of led.rows.values()) { cardLeft += Math.max(0, r.left); myLeft += r.meLeft; }
+  cardLeft = r2(cardLeft); myLeft = r2(myLeft);
   const kpi = (lab, v, cls) => h('div', { class: 'kpi' }, h('div', { class: 'lab', text: lab }), h('div', { class: 'val' + (cls ? ' ' + cls : ''), text: money(v) }));
   box.append(h('div', { class: 'card' }, h('h2', { text: 'Your money' }),
-    set.length ? h('div', { class: 'kpis', style: 'margin:8px 0 0' }, kpi('In your accounts', total), am && am.meOwes ? kpi(`Your share of the ${stmtName(am.key)} Amex`, am.meOwes) : null, am && am.meOwes ? kpi('After that', r2(total - am.meOwes)) : null)
+    set.length ? h('div', { class: 'kpis', style: 'margin:8px 0 0' }, kpi('In your accounts', total), led && led.first ? kpi('Your share of the Amex still to pay', myLeft) : null, led && led.first ? kpi('After that', r2(total - myLeft)) : null)
       : h('p', { class: 'muted', text: 'Tap an account below and type its balance from your bank app. From then on, what you add here keeps it up to date.' }),
     h('p', { class: 'tiny muted', style: 'margin:10px 0 0' }, [banks.some((a) => a.joint) ? 'Joint accounts count your share only.' : '', set.length && set.length < banks.length ? `${banks.length - set.length} account${banks.length - set.length === 1 ? ' has' : 's have'} no balance yet.` : ''].filter(Boolean).join(' '))));
   const row = (a, main, sub, onclick, cls) => h('div', { class: 'item', role: 'button', tabindex: '0', onclick, onkeydown: (e) => { if (e.key === 'Enter') onclick(); } },
@@ -969,7 +1070,7 @@ function renderAccounts() {
     h('div', { class: 'a' + (cls ? ' ' + cls : '') }, h('div', { text: main })));
   const list = h('div', { class: 'list' },
     banks.map((a) => { const b = bal.get(a.name); return row(a, b ? money(b.value) : '—', (a.joint ? 'Joint, your share · ' : '') + (b ? `As at ${fmtDate(b.since)}` + (b.n ? ` · ${b.n} entr${b.n === 1 ? 'y' : 'ies'} since` : '') : 'Tap to set the balance'), () => openAccount(a), b && b.value < 0 ? 'bad' : ''); }),
-    cards.map((a) => { if (a.name === st.amexAccount && am) return row(a, money(am.total), `${stmtName(am.key)} statement so far · yours ${money(am.meOwes)}`, () => go('amex'));
+    cards.map((a) => { if (a.name === st.amexAccount && led && led.first) return row(a, money(cardLeft), `Still to pay, including this statement so far · yours ${money(myLeft)}`, () => go('amex'));
       return row(a, '', 'Credit card', () => { actAccount = a.name; go('activity'); }); }));
   box.append(h('div', { class: 'card' }, h('h2', { text: 'Accounts' }), banks.length || cards.length ? list : h('div', { class: 'empty', text: 'No accounts in use. Add one under More → Accounts.' }),
     h('p', { class: 'tiny muted', style: 'margin:12px 0 0' }, 'Moving money between your accounts, or paying off a card? Add it as a Transfer and pick From and To. Accounts not in use are hidden: change that under More → Accounts.')));
@@ -1104,6 +1205,32 @@ function renderAmex() {
   const noteIn = h('input', { type: 'text', placeholder: 'Note for this statement', value: s.note, 'aria-label': 'Statement note' });
   noteIn.addEventListener('change', async () => { const rec = { ...(S.stmts.get(amexKey) || { id: amexKey }), note: noteIn.value }; await persist('stmts', rec); });
   const lines = [...s.counted].sort((a, b) => (a.date < b.date ? 1 : -1));
+  const led = cardLedger(); const pr = led.rows.get(amexKey);
+  let payCard = null;
+  if (pr) {
+    const P = pr.part; const rowsP = [['joint', 'Joint'], ['me', S.settings.me], ['other', S.settings.other]].filter(([k]) => P[k].buy || P[k].paid);
+    const early = s.counted.filter((t) => t.type === 'payment');
+    const partPick = (a) => { const sel = h('select', { 'aria-label': 'What this payment is for', class: 'small', onclick: (e) => e.stopPropagation() }, [['', `Auto: ${partName(a.eff)}`], ['joint', 'Joint'], ['me', S.settings.me], ['other', S.settings.other], ['whole', 'Whole balance']].map(([v, x]) => h('option', { value: v, text: x, selected: (a.t.part || '') === v })));
+      sel.addEventListener('change', async () => { const n = { ...a.t }; if (sel.value) n.part = sel.value; else delete n.part; await persist('txns', n); renderAmex(); }); return sel; };
+    const leftCell = (v) => h('td', { class: 'n' + (v > 0.005 ? '' : ' check-ok'), text: v > 0.005 ? money(v) : v < -0.005 ? `${money(-v)} over` : '✓' });
+    payCard = h('div', { class: 'card' }, h('h3', { text: 'Paying it off' }),
+      h('p', { style: 'margin:0 0 10px' }, pr.marked ? h('span', { class: 'check-ok', text: '✓ Marked as paid' }) : pr.left <= 0.005 ? h('span', { class: 'check-ok', text: `✓ Paid off${pr.left < -0.005 ? ` (${money(-pr.left)} over)` : ''}` }) : h('span', {}, 'Still to pay: ', h('b', { text: money(pr.left) }), pr.meLeft > 0.005 && pr.otherLeft > 0.005 ? h('span', { class: 'muted small', text: ` · ${S.settings.me} ${money(pr.meLeft)}, ${S.settings.other} ${money(pr.otherLeft)}` }) : null)),
+      rowsP.length ? h('div', { class: 'scroll' }, h('table', { class: 't' },
+        h('thead', {}, h('tr', {}, ['', 'Purchases', 'Paid', 'Left'].map((x, i) => h('th', { class: i ? 'n' : '', text: x })))),
+        h('tbody', {}, rowsP.map(([k, lab]) => h('tr', {}, h('td', {}, h('span', { class: 'chip ' + k, style: 'margin:0', text: lab })), h('td', { class: 'n', text: money(P[k].buy) }), h('td', { class: 'n', text: money(P[k].paid) }), leftCell(P[k].left))),
+          h('tr', { class: 'tot' }, h('td', { text: 'Total' }), h('td', { class: 'n', text: money(s.spend) }), h('td', { class: 'n', text: money(r2(-s.early + pr.paidLater)) }), leftCell(pr.left))))) : h('div', { class: 'empty', text: 'Nothing on this statement yet.' }),
+      early.length || pr.alloc.length ? h('div', { class: 'list', style: 'margin-top:10px' },
+        early.map((t) => txnRow(t)),
+        pr.alloc.map((a) => h('div', { class: 'item', role: 'button', tabindex: '0', onclick: () => openEdit(a.t) },
+          h('div', { class: 'd' }, h('div', { class: 't' }, a.t.description || 'Payment'), h('div', { class: 's', text: [fmtDate(a.t.date), a.t.account ? `from ${a.t.account}` : `paid by ${S.settings.other}`, Math.abs(a.amount - Math.abs(a.t.amount)) > 0.005 ? `${money(a.amount)} of ${money(Math.abs(a.t.amount))} here` : ''].filter(Boolean).join(' · ') })),
+          h('div', { class: 'a' }, h('div', { text: money(a.amount) }), partPick(a))))) : null,
+      !pr.marked && pr.left > 0.005 ? h('div', { class: 'row', style: 'margin-top:12px' },
+        rowsP.filter(([k]) => P[k].left > 0.005).map(([k, lab]) => h('button', { class: 'btn', type: 'button', text: `Pay ${k === 'joint' ? 'joint' : lab + '’s'} ${money(P[k].left)}`, onclick: () => recordCardPayment(k, P[k].left) })),
+        h('button', { class: 'btn primary', type: 'button', text: 'Record a payment', onclick: () => recordCardPayment('', pr.left) })) : null,
+      h('div', { class: 'row', style: 'margin-top:10px' },
+        h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: pr.marked, onchange: async (e) => { const rec = { ...(S.stmts.get(amexKey) || { id: amexKey }), paid: e.target.checked || undefined }; await persist('stmts', rec); renderAmex(); } }), ' Mark as paid (paid outside the app)')),
+      h('p', { class: 'tiny muted', style: 'margin:10px 0 0' }, 'Early payments count towards whoever made them. Later payments go to the oldest statement not yet paid off. Each payment counts as joint if it came from the joint account, or towards the part it exactly matches; otherwise towards whoever paid. Change any of them with its menu.'));
+  }
   box.append(...[
     h('div', { class: 'card' }, nav, h('div', { class: 'small muted' }, `${rng.label} · ${s.src}`),
       h('div', { class: 'kpis', style: 'margin:12px 0 0' },
@@ -1112,6 +1239,7 @@ function renderAmex() {
     h('div', { class: 'card' }, h('h3', { text: 'Who pays what' }),
       h('div', { class: 'owes' }, h('div', {}, h('div', { class: 'who', text: `${S.settings.me} owes` }), h('div', { class: 'amt', text: money(s.meOwes) })), h('div', {}, h('div', { class: 'who', text: `${S.settings.other} owes` }), h('div', { class: 'amt', text: money(s.otherOwes) }))),
       h('p', { class: 'tiny muted', style: 'margin:8px 0 0' }, 'Each person’s own spending plus half of joint, less anything they paid early.')),
+    payCard,
     h('div', { class: 'card' }, h('h3', { text: 'Check against Amex' }),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { class: 'small muted', text: 'Calculated total' }), h('div', { style: 'font-size:20px;font-variant-numeric:tabular-nums', text: money(s.total) })),
         h('div', { class: 'grow' }, h('div', { class: 'small muted', text: 'Amex statement total' }), totalIn)),
@@ -1128,11 +1256,12 @@ function renderAmex() {
           h('tbody', {}, s.legLines.map((l) => h('tr', {}, h('td', {}, h('span', { class: 'chip ' + l.who, style: 'margin:0', text: l.early ? `${nm(l.who)} paid early` : nm(l.who) })), h('td', { class: 'tiny muted', text: l.desc || '' }), h('td', { class: 'n', text: money(l.amount) }))))))) : null,
       !lines.length && !s.legLines.length ? h('div', { class: 'empty', text: 'Nothing on this statement yet. Log purchases as you go, or import the Amex CSV when it arrives.' }) : null),
     h('div', { class: 'card' }, h('h3', { text: 'All statements' }), h('div', { class: 'scroll' }, h('table', { class: 't' },
-      h('thead', {}, h('tr', {}, ['Statement', S.settings.me, 'Joint', S.settings.other, `${S.settings.me} owes`, `${S.settings.other} owes`, 'Total', 'Amex', ''].map((x, i) => h('th', { class: (i ? 'n' : '') + (i >= 1 && i <= 3 || i === 7 ? ' wideonly' : ''), text: x })))),
+      h('thead', {}, h('tr', {}, ['Statement', S.settings.me, 'Joint', S.settings.other, `${S.settings.me} owes`, `${S.settings.other} owes`, 'Total', 'Amex', '', 'Left'].map((x, i) => h('th', { class: (i ? 'n' : '') + (i >= 1 && i <= 3 || i >= 6 && i <= 8 ? ' wideonly' : ''), text: x })))),
       h('tbody', {}, keys.map((k) => { const x = statement(k); const ok = x.amexTotal != null && Math.abs(x.amexTotal - x.total) < 0.005;
         return h('tr', { class: 'click' + (k === amexKey ? ' on' : ''), onclick: () => { amexKey = k; renderAmex(); window.scrollTo(0, 0); } }, h('td', { text: stmtName(k) }),
-          [x.me, x.joint, x.other, x.meOwes, x.otherOwes, x.total].map((v, i) => h('td', { class: 'n' + (i < 3 ? ' wideonly' : ''), text: money(v) })), h('td', { class: 'n wideonly', text: x.amexTotal != null ? money(x.amexTotal) : '' }),
-          h('td', { class: ok ? 'check-ok' : x.amexTotal != null ? 'check-bad' : 'muted', text: ok ? '✓' : x.amexTotal != null ? '✗' : '' })); })))))].filter(Boolean));
+          [x.me, x.joint, x.other, x.meOwes, x.otherOwes, x.total].map((v, i) => h('td', { class: 'n' + (i < 3 || i === 5 ? ' wideonly' : ''), text: money(v) })), h('td', { class: 'n wideonly', text: x.amexTotal != null ? money(x.amexTotal) : '' }),
+          h('td', { class: 'wideonly ' + (ok ? 'check-ok' : x.amexTotal != null ? 'check-bad' : 'muted'), text: ok ? '✓' : x.amexTotal != null ? '✗' : '' }),
+          (() => { const r = led.rows.get(k); const none = r && !r.marked && Math.abs(r.s.total) < 0.005 && !r.alloc.length; return h('td', { class: 'n' + (r && !none && r.left <= 0.005 ? ' check-ok' : ''), text: !r || none ? '' : r.left <= 0.005 ? 'paid' : money(r.left) }); })()); })))))].filter(Boolean));
 }
 
 // ---------- Insights ----------
